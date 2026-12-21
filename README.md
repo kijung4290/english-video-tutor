@@ -25,6 +25,7 @@ npm run dist:win   # 설치 파일 (dist/EnglishVideoTutor-Setup-<버전>-x64.ex
 | 무엇 | 왜 | 확인 |
 |---|---|---|
 | ffmpeg | 영상에서 소리 뽑기 | PATH 또는 winget 설치 위치를 자동으로 찾음. 설정에서 직접 지정 가능 |
+| yt-dlp | 유튜브 링크로 영상·영어 자막 내려받기 (선택) | `py -3 -m pip install -U yt-dlp` · 설정 창에 ✓ 표시 |
 | 파이썬 + `faster-whisper` | 이 PC 받아쓰기(무료·오프라인) | `py -3 -m pip install faster-whisper` · 설정 창에 ✓ 표시 |
 | AI API 키 | 해석 (Ollama·LM Studio는 키 없이 내 PC에서) | 설정 → 키 저장 |
 

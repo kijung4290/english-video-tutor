@@ -27,10 +27,12 @@ class Store {
     if (!/^[a-z0-9-]{6,40}$/.test(String(id))) throw new Error('잘못된 공부 묶음이에요.');
     return path.join(this.root, id);
   }
-  create({ videoPath, title, subtitlePath }) {
+  create({ videoPath, title, subtitlePath, sourceUrl, preferYoutubeSub }) {
     const id = Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex');
     const now = new Date().toISOString();
-    const p = { id, title: title || path.basename(videoPath).replace(/\.[^.]+$/, ''), videoPath, subtitlePath: subtitlePath || '',
+    const vp = videoPath || '';
+    const p = { id, title: title || (vp ? path.basename(vp).replace(/\.[^.]+$/, '') : '유튜브 영상'), videoPath: vp, subtitlePath: subtitlePath || '',
+      sourceUrl: sourceUrl || '', preferYoutubeSub: preferYoutubeSub !== undefined ? Boolean(preferYoutubeSub) : false,
       createdAt: now, updatedAt: now, status: 'new', sentences: [], overview: null, error: '', lastSentence: '' };
     fs.mkdirSync(this.dir(id), { recursive: true });
     return this.save(p);
@@ -65,9 +67,12 @@ class Store {
       try {
         const p = this.load(d.name);
         const done = p.sentences.filter(s => s.analysis).length;
-        return { id: p.id, title: p.overview && p.overview.title_ko ? p.overview.title_ko : p.title, file: path.basename(p.videoPath), videoPath: p.videoPath,
+        const hasLocal = !!(p.videoPath && fs.existsSync(p.videoPath));
+        return { id: p.id, title: p.overview && p.overview.title_ko ? p.overview.title_ko : p.title,
+          file: p.sourceUrl ? 'YouTube · ' + p.sourceUrl.replace(/^https?:\/\/(www\.)?/i, '') : path.basename(p.videoPath || ''),
+          videoPath: p.videoPath || '', sourceUrl: p.sourceUrl || '',
           status: p.status, total: p.sentences.length, done, stars: p.sentences.filter(s => s.star).length, level: p.overview ? p.overview.level : '',
-          updatedAt: p.updatedAt, exists: fs.existsSync(p.videoPath) };
+          updatedAt: p.updatedAt, exists: hasLocal || !!p.sourceUrl };
       } catch (_) { return null; }
     }).filter(Boolean).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }

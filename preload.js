@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   pickVideo: () => call('pick:video'),
   pickSubtitle: () => call('pick:subtitle'),
   createProject: input => call('project:create', input),
+  createYoutube: input => call('project:createYoutube', input),
   listProjects: () => call('project:list'),
   getProject: id => call('project:get', id),
   deleteProject: id => call('project:delete', id),

@@ -8,6 +8,7 @@ const { runLocal, runApi } = require('./transcribe');
 const { fromWords, fromSegments, parseSubtitles, decodeSubtitleBytes } = require('./sentences');
 const { overviewPrompt, sentencesPrompt, normalizeAnalysis } = require('./prompts');
 const { chatJSON } = require('./providers');
+const { downloadYoutube } = require('./youtube');
 
 class Pipeline {
   /**
@@ -57,6 +58,7 @@ class Pipeline {
     const { store } = this.d;
     try {
       p.error = '';
+      if (p.sourceUrl && (!p.videoPath || !fs.existsSync(p.videoPath))) await this.downloadSource(p, ctrl.signal);
       if (!p.sentences.length) await this.transcribe(p, ctrl.signal);
       if (!p.overview) await this.overview(p, ctrl.signal);
       await this.analyzeAll(p, ctrl.signal);
@@ -72,6 +74,30 @@ class Pipeline {
     } finally {
       this.d.emit('project', { id: p.id });
     }
+  }
+
+  async downloadSource(p, signal) {
+    const work = path.join(this.d.store.dir(p.id));
+    p.status = 'downloading';
+    this.d.store.save(p);
+    this.d.emit('project', { id: p.id });
+    const tool = this.d.ytdlp ? this.d.ytdlp() : null;
+    const ffmpeg = this.d.ffmpeg ? this.d.ffmpeg() : null;
+    const res = await downloadYoutube({
+      tool,
+      url: p.sourceUrl,
+      workDir: work,
+      ffmpeg,
+      useSubs: p.preferYoutubeSub !== false,
+      signal,
+      onProgress: (f, msg) => this.progress(p, 'download', f, msg || '유튜브 영상을 내려받는 중이에요'),
+    });
+    p.videoPath = res.videoPath;
+    if (res.title) p.title = res.title;
+    if (res.subtitlePath && p.preferYoutubeSub !== false) p.subtitlePath = res.subtitlePath;
+    p.status = 'transcribing';
+    this.d.store.save(p);
+    this.d.emit('project', { id: p.id });
   }
 
   async transcribe(p, signal) {

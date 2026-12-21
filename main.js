@@ -10,6 +10,7 @@ const { PROVIDERS, providerInfo, listModels, chatJSON } = require('./src/core/pr
 const { LEVELS } = require('./src/core/prompts');
 const { findFfmpeg } = require('./src/core/media');
 const { checkLocal, validPython } = require('./src/core/transcribe');
+const { parseYoutubeUrl, findYtDlp } = require('./src/core/youtube');
 const { startUpdates } = require('./src/core/updater');
 
 const UPDATE_REPO = 'kijung4290/english-video-tutor';
@@ -24,9 +25,10 @@ const DEFAULTS = {
   level: 'intermediate',
   batchSize: 6,
   ffmpeg: '',
+  ytdlp: '',
 };
 
-let win, store, pipeline, settings, keys = {}, ffmpegPath;
+let win, store, pipeline, settings, keys = {}, ffmpegPath, ytdlpTool;
 // 시험할 때만 쓰는 설정 폴더 (평소 설정을 건드리지 않게)
 if (process.env.EVT_USER_DATA) app.setPath('userData', process.env.EVT_USER_DATA);
 const userFile = name => path.join(app.getPath('userData'), name);
@@ -130,15 +132,17 @@ function registerIpc() {
     if (patch.asr && 'python' in patch.asr && !validPython(patch.asr.python)) throw new Error('파이썬 명령은 py·python 또는 실제 있는 python.exe 경로만 쓸 수 있어요.');
     if (patch.asr && patch.asr.apiProvider && !['openai', 'groq', 'custom'].includes(patch.asr.apiProvider)) throw new Error('받아쓰기 API 회사를 다시 골라 주세요.');
     if ('ffmpeg' in patch && patch.ffmpeg && !(/ffmpeg(\.exe)?$/i.test(patch.ffmpeg) && fs.existsSync(patch.ffmpeg))) throw new Error('ffmpeg.exe 파일 경로를 적어 주세요.');
+    if ('ytdlp' in patch && patch.ytdlp && !(/yt-dlp(\.exe)?$/i.test(patch.ytdlp) && fs.existsSync(patch.ytdlp))) throw new Error('yt-dlp.exe 파일 경로를 적어 주세요.');
     if ('level' in patch && !LEVELS[patch.level]) throw new Error('수준을 다시 골라 주세요.');
     if ('batchSize' in patch) patch.batchSize = Math.max(1, Math.min(12, Math.round(+patch.batchSize) || 6));
-    const allowed = ['llm', 'models', 'bases', 'asr', 'level', 'batchSize', 'ffmpeg'];
+    const allowed = ['llm', 'models', 'bases', 'asr', 'level', 'batchSize', 'ffmpeg', 'ytdlp'];
     for (const k of Object.keys(patch || {})) {
       if (!allowed.includes(k)) continue;
       settings[k] = typeof patch[k] === 'object' && !Array.isArray(patch[k]) ? { ...settings[k], ...patch[k] } : patch[k];
     }
     if (settings.llm.model) settings.models[settings.llm.provider] = settings.llm.model;
     if ('ffmpeg' in (patch || {})) ffmpegPath = undefined;
+    if ('ytdlp' in (patch || {}) || (patch.asr && 'python' in patch.asr)) ytdlpTool = undefined;
     saveSettings();
     return publicSettings();
   });
@@ -150,7 +154,8 @@ function registerIpc() {
   });
   handle('tools:check', async () => {
     ffmpegPath = findFfmpeg(settings.ffmpeg);
-    return { ffmpeg: ffmpegPath, whisper: await checkLocal(settings.asr.python) };
+    ytdlpTool = findYtDlp({ custom: settings.ytdlp, python: settings.asr.python });
+    return { ffmpeg: ffmpegPath, ytdlp: ytdlpTool ? { version: ytdlpTool.version, cmd: ytdlpTool.cmd } : null, whisper: await checkLocal(settings.asr.python) };
   });
   handle('pick:video', async () => {
     const r = await dialog.showOpenDialog(win, { title: '공부할 영상 고르기', properties: ['openFile'], filters: [{ name: '영상·소리', extensions: VIDEO_EXT }] });
@@ -168,10 +173,16 @@ function registerIpc() {
     pipeline.run(p.id).catch(() => {});
     return { id: p.id };
   });
+  handle('project:createYoutube', ({ url, useSubs }) => {
+    const yt = parseYoutubeUrl(url);
+    const p = store.create({ videoPath: '', title: `유튜브 영상 (${yt.videoId})`, sourceUrl: yt.url, preferYoutubeSub: useSubs !== false });
+    pipeline.run(p.id).catch(() => {});
+    return { id: p.id };
+  });
   handle('project:list', () => store.list().map(p => ({ ...p, running: pipeline.running(p.id) })));
   handle('project:get', id => {
     const p = store.load(id);
-    return { ...p, running: pipeline.running(id), videoUrl: fs.existsSync(p.videoPath) ? pathToFileURL(p.videoPath).href : '' };
+    return { ...p, running: pipeline.running(id), videoUrl: p.videoPath && fs.existsSync(p.videoPath) ? pathToFileURL(p.videoPath).href : '' };
   });
   handle('project:delete', async id => { await pipeline.stop(id); store.remove(id); return true; });
   handle('project:mark', (id, patch) => {
@@ -223,7 +234,7 @@ function toCsv(list) {
 function toMarkdown(p, list) {
   const o = p.overview || {};
   const t = s => { const m = Math.floor(s / 60), x = Math.floor(s % 60); return m + ':' + String(x).padStart(2, '0'); };
-  let md = `# ${o.title_ko || p.title}\n\n- 영상: ${path.basename(p.videoPath)}\n- 난이도: ${o.level || ''} ${o.level_reason ? '— ' + o.level_reason : ''}\n\n${o.summary_ko || ''}\n\n`;
+  let md = `# ${o.title_ko || p.title}\n\n- 영상: ${p.sourceUrl || path.basename(p.videoPath || '')}\n- 난이도: ${o.level || ''} ${o.level_reason ? '— ' + o.level_reason : ''}\n\n${o.summary_ko || ''}\n\n`;
   const kws = (o.keywords || []).filter(k => k && k.word);
   if (kws.length) md += '## 핵심 단어\n\n' + kws.map(k => `- **${k.word}** ${k.meaning || ''}${k.why ? ' — ' + k.why : ''}`).join('\n') + '\n\n';
   md += '## 문장\n\n';
@@ -258,10 +269,11 @@ app.whenReady().then(() => {
   pipeline = new Pipeline({
     store, emit, getSettings: () => settings, llmConfig, asrKey: getKey,
     ffmpeg: () => (ffmpegPath === undefined ? (ffmpegPath = findFfmpeg(settings.ffmpeg)) : ffmpegPath),
+    ytdlp: () => (ytdlpTool === undefined ? (ytdlpTool = findYtDlp({ custom: settings.ytdlp, python: settings.asr.python })) : ytdlpTool),
   });
   // 지난번에 하다 만 작업은 상태만 '멈춤'으로 바꿔 둔다 (사용자가 [이어서 풀기]로 다시 시작)
   store.list().forEach(s => {
-    if (['transcribing', 'analyzing', 'new'].includes(s.status)) { const p = store.load(s.id); p.status = p.sentences.length ? 'partial' : 'error'; p.error = p.error || '앱이 꺼져서 멈췄어요.'; store.save(p); }
+    if (['downloading', 'transcribing', 'analyzing', 'new'].includes(s.status)) { const p = store.load(s.id); p.status = p.sentences.length ? 'partial' : 'error'; p.error = p.error || '앱이 꺼져서 멈췄어요.'; store.save(p); }
   });
   registerIpc();
   startUpdates({ repository: UPDATE_REPO, rendererFile: RENDERER_INDEX });

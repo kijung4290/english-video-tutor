@@ -24,6 +24,13 @@
         <button class="btn btn-primary btn-lg" id="pickBtn" type="button">＋ 영상 고르기</button>
         <label class="check-label"><input type="checkbox" class="clay-check" id="withSub"> 자막 파일(.srt·.vtt)도 함께 쓰기 <span class="muted">— 받아쓰기를 건너뛰어요</span></label>
       </div>
+      <div class="yt-box">
+        <div class="yt-row">
+          <input class="clay-input" id="ytUrl" type="url" placeholder="또는 유튜브 링크 붙여 넣기 (youtube.com / youtu.be)" autocomplete="off" aria-label="유튜브 링크">
+          <button class="btn btn-secondary" id="ytBtn" type="button">링크로 시작</button>
+        </div>
+        <label class="check-label small"><input type="checkbox" class="clay-check" id="ytUseSub" checked> 유튜브 영어 자막 우선 쓰기 <span class="muted">— 없으면 받아쓰기해요</span></label>
+      </div>
       <p class="engine-line" id="engineLine"></p>
     </div>
   </section>
@@ -130,7 +137,10 @@
       <div class="input-group"><label for="level">내 영어 수준</label><select class="clay-input" id="level"></select></div>
       <div class="input-group"><label for="batch">한 번에 보낼 문장 수</label><select class="clay-input" id="batch"><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option></select></div>
     </div>
-    <div class="input-group"><label for="ffmpeg">ffmpeg.exe 위치 (비워 두면 자동으로 찾아요)</label><input class="clay-input" id="ffmpeg" autocomplete="off"></div>
+    <div class="grid-2">
+      <div class="input-group"><label for="ffmpeg">ffmpeg.exe 위치 (비워 두면 자동)</label><input class="clay-input" id="ffmpeg" autocomplete="off"></div>
+      <div class="input-group"><label for="ytdlp">yt-dlp.exe 위치 (유튜브용, 비워 두면 자동)</label><input class="clay-input" id="ytdlp" autocomplete="off"></div>
+    </div>
 
     <h3>업데이트</h3>
     <div class="row-btns update-row">

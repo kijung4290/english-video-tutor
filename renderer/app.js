@@ -40,16 +40,16 @@
     await renderProjects();
     renderEngineLine();
   }
-  const STATUS = { new: '준비 중', transcribing: '받아쓰는 중', analyzing: '푸는 중', ready: '완료', partial: '멈춤', error: '오류' };
+  const STATUS = { new: '준비 중', downloading: '내려받는 중', transcribing: '받아쓰는 중', analyzing: '푸는 중', ready: '완료', partial: '멈춤', error: '오류' };
   async function renderProjects() {
     const list = await guard(() => window.api.listProjects()) || [];
     $('projCount').textContent = list.length ? list.length + '개' : '';
     $('projects').innerHTML = list.length ? list.map(p => {
       const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
-      const st = p.running ? (p.status === 'transcribing' ? '받아쓰는 중' : '푸는 중') : STATUS[p.status] || p.status;
+      const st = p.running ? (STATUS[p.status] || '푸는 중') : STATUS[p.status] || p.status;
       return `<div class="clay-surface proj" role="button" tabindex="0" data-open="${esc(p.id)}">
-        <button class="del" type="button" data-del="${esc(p.id)}" title="목록에서 지우기" aria-label="지우기">✕</button>
-        <strong>${esc(p.title)}</strong><span class="file">🎬 ${esc(p.file)}${p.exists ? '' : ' · 파일 없음'}</span>
+        <button class="del" type="button" data-del="${esc(p.id)}" data-yt="${p.sourceUrl ? '1' : ''}" title="목록에서 지우기" aria-label="지우기">✕</button>
+        <strong>${esc(p.title)}</strong><span class="file">${p.sourceUrl ? '▶ ' : '🎬 '}${esc(p.file)}${p.exists ? '' : ' · 파일 없음'}</span>
         <span class="meta"><span class="badge ${p.status === 'ready' ? 'badge-green' : p.status === 'error' ? 'badge-red' : 'badge-blue'}">${esc(st)}</span>
           ${p.level ? `<span class="badge badge-yellow">${esc(p.level)}</span>` : ''}<span>${p.done} / ${p.total} 문장</span>${p.stars ? `<span>⭐ ${p.stars}</span>` : ''}</span>
         <div class="clay-sunken progress-track"><div class="progress-fill" style="width:${pct}%"></div></div></div>`;
@@ -73,7 +73,8 @@
     const del = e.target.closest('[data-del]');
     if (del) {
       e.stopPropagation();
-      if (!confirm('이 공부 기록을 지울까요? 영상 파일은 지우지 않아요.')) return;
+      const msg = del.dataset.yt ? '이 공부 기록과 내려받은 유튜브 영상을 지울까요?' : '이 공부 기록을 지울까요? 영상 파일은 지우지 않아요.';
+      if (!confirm(msg)) return;
       await guard(() => window.api.deleteProject(del.dataset.del)); return renderProjects();
     }
     const card = e.target.closest('[data-open]');
@@ -91,6 +92,19 @@
     if (r) openProject(r.id);
   }
   $('pickBtn').addEventListener('click', async () => startWith(await guard(() => window.api.pickVideo())));
+  async function startYoutube() {
+    const url = $('ytUrl').value.trim();
+    if (!url) { toast('유튜브 링크를 먼저 붙여 넣어 주세요.'); $('ytUrl').focus(); return; }
+    $('ytBtn').disabled = true;
+    try {
+      const r = await guard(() => window.api.createYoutube({ url, useSubs: $('ytUseSub').checked }));
+      if (r) { $('ytUrl').value = ''; openProject(r.id); }
+    } finally {
+      $('ytBtn').disabled = false;
+    }
+  }
+  $('ytBtn').addEventListener('click', startYoutube);
+  $('ytUrl').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); startYoutube(); } });
   const drop = $('drop');
   drop.addEventListener('keydown', e => {
     if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); $('pickBtn').click(); }
@@ -108,12 +122,16 @@
     project = p; revealed = false;
     $('home').hidden = true; $('study').hidden = false;
     $('pTitle').textContent = (p.overview && p.overview.title_ko) || p.title;
-    $('pFile').textContent = p.videoPath;
+    $('pFile').textContent = p.sourceUrl || p.videoPath;
+    const downloading = p.status === 'downloading' && !p.videoUrl;
+    const ytPending = !!p.sourceUrl && !p.videoUrl;
+    $('missing').querySelector('p').textContent = downloading ? '유튜브 영상을 내려받는 중이에요…' : ytPending ? '영상을 아직 내려받지 못했어요. 위의 [다시 시작]을 눌러 주세요.' : '영상 파일을 찾지 못했어요.';
+    $('relinkBtn').hidden = ytPending;
     $('missing').hidden = !!p.videoUrl; video.hidden = !p.videoUrl;
     if (p.videoUrl && video.getAttribute('src') !== p.videoUrl) video.src = p.videoUrl;
     const last = p.sentences.findIndex(s => s.id === p.lastSentence);
     cur = last >= 0 ? last : (p.sentences.length ? 0 : -1);
-    runState = p.running ? { stage: p.status === 'transcribing' ? 'transcribe' : 'analyze', pct: 0, message: '진행 중이에요' } : null;
+    runState = p.running ? { stage: p.status === 'downloading' ? 'download' : p.status === 'transcribing' ? 'transcribe' : 'analyze', pct: 0, message: p.status === 'downloading' ? '유튜브 영상을 내려받는 중이에요' : '진행 중이에요' } : null;
     $('overviewBox').open = window.innerHeight > 800;
     renderAll();
     if (cur >= 0) video.addEventListener('loadedmetadata', () => { if (project && project.sentences[cur]) video.currentTime = project.sentences[cur].start; }, { once: true });
@@ -124,8 +142,14 @@
     if (!p) return;
     const keepUrl = project.videoUrl;
     project = p;
-    if (p.videoUrl !== keepUrl && p.videoUrl) { video.src = p.videoUrl; $('missing').hidden = true; video.hidden = false; }
+    const downloading = p.status === 'downloading' && !p.videoUrl;
+    const ytPending = !!p.sourceUrl && !p.videoUrl;
+    $('missing').querySelector('p').textContent = downloading ? '유튜브 영상을 내려받는 중이에요…' : ytPending ? '영상을 아직 내려받지 못했어요. 위의 [다시 시작]을 눌러 주세요.' : '영상 파일을 찾지 못했어요.';
+    $('relinkBtn').hidden = ytPending;
+    $('missing').hidden = !!p.videoUrl; video.hidden = !p.videoUrl;
+    if (p.videoUrl !== keepUrl && p.videoUrl) { video.src = p.videoUrl; }
     $('pTitle').textContent = (p.overview && p.overview.title_ko) || p.title;
+    $('pFile').textContent = p.sourceUrl || p.videoPath;
     if (cur < 0 && p.sentences.length) cur = 0;
     renderAll();
   }
@@ -135,7 +159,7 @@
     const p = project;
     const done = p.sentences.filter(s => s.analysis).length, total = p.sentences.length;
     let text, pct, btn;
-    if (p.running || (runState && ['audio', 'transcribe', 'overview', 'analyze'].includes(runState.stage))) {
+    if (p.running || (runState && ['download', 'audio', 'transcribe', 'overview', 'analyze'].includes(runState.stage))) {
       text = runState ? runState.message : '진행 중이에요';
       pct = runState && runState.stage === 'analyze' ? done / Math.max(1, total) : runState ? runState.pct : 0;
       btn = '멈추기';
@@ -413,6 +437,7 @@
     $('level').innerHTML = Object.entries(cfg.levels).map(([k, v]) => `<option value="${esc(k)}"${k === s.level ? ' selected' : ''}>${esc(v.split(' (')[0])} — ${esc(v.split('). ')[0].split('(')[1] || '')}</option>`).join('');
     $('batch').value = String(s.batchSize);
     $('ffmpeg').value = s.ffmpeg || '';
+    $('ytdlp').value = s.ytdlp || '';
     $('asrModel').value = s.asr.localModel; $('asrPython').value = s.asr.python;
     $('asrApiProvider').value = s.asr.apiProvider; $('asrApiModel').value = s.asr.apiModel;
     document.querySelectorAll('[data-engine]').forEach(b => b.classList.toggle('active', b.dataset.engine === s.asr.engine));
@@ -484,16 +509,18 @@
   $('level').addEventListener('change', () => saveSet({ level: $('level').value }));
   $('batch').addEventListener('change', () => saveSet({ batchSize: +$('batch').value }));
   $('ffmpeg').addEventListener('change', async () => { await saveSet({ ffmpeg: $('ffmpeg').value.trim() }); checkTools(); });
+  $('ytdlp').addEventListener('change', async () => { await saveSet({ ytdlp: $('ytdlp').value.trim() }); checkTools(); });
   async function checkTools() {
     $('toolState').textContent = '도구 확인 중…';
     const t = await guard(() => window.api.checkTools());
     if (!t) return;
     const s = cfg.settings;
     const ff = t.ffmpeg ? '<span class="ok">✓ ffmpeg</span>' : '<span class="bad">✕ ffmpeg 없음 — 설치하거나 위치를 적어 주세요</span>';
+    const yt = t.ytdlp ? `<span class="ok">✓ yt-dlp ${esc(t.ytdlp.version)}</span>` : `<span class="bad">✕ yt-dlp 없음</span> (유튜브용: <code>${esc(s.asr.python)} -m pip install -U yt-dlp</code>)`;
     let asr;
     if (s.asr.engine === 'local') asr = t.whisper.ok ? `<span class="ok">✓ faster-whisper ${esc(t.whisper.version)}</span>` : `<span class="bad">✕ faster-whisper 없음</span> — 명령 창에서 <code>${esc(s.asr.python)} -m pip install faster-whisper</code>`;
     else asr = cfg.keys[s.asr.apiProvider] || s.asr.apiProvider === 'custom' ? '<span class="ok">✓ 받아쓰기 API 키 있음</span>' : `<span class="bad">✕ ${esc(cfg.providers[s.asr.apiProvider].label)} 받아쓰기 키가 없어요 — 바로 위 칸에 넣어 주세요</span>`;
-    $('toolState').innerHTML = ff + ' · ' + asr;
+    $('toolState').innerHTML = ff + ' · ' + yt + ' · ' + asr;
   }
 
   /* ── 업데이트 ── */

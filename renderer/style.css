@@ -40,6 +40,9 @@ body.pj.night-mode { color-scheme: dark; }
 .pj .drop h2 { font-size: 1.45rem; font-weight: 850; letter-spacing: -.04em; margin-bottom: 6px; }
 .pj .drop .row-btns { margin-top: 18px; gap: 18px; }
 .pj .drop .btn-lg { width: auto; padding: 13px 26px; }
+.pj .yt-box { margin-top: 14px; display: grid; gap: 7px; }
+.pj .yt-row { display: flex; gap: 10px; align-items: center; }
+.pj .yt-row .clay-input { flex: 1; min-width: 0; padding: 11px 14px; font-size: .92rem; }
 .pj .engine-line { margin-top: 14px; font-size: .84rem; color: var(--ink-secondary); }
 .pj .engine-line b { color: var(--ink-primary); }
 .pj .proj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
