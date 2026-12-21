@@ -190,6 +190,24 @@ test('chatJSON: 출력 한도 초과 400이면 한도를 낮춰(8192 → 4096) �
   assert.deepStrictEqual(seen, [11800, 8192, 4096]);
 });
 
+test('Claude 요청은 temperature를 보내지 않고, 다른 회사도 temperature 미지원 400이면 빼고 다시 보낸다', async () => {
+  const anth = JSON.parse(P.buildChatRequest({ provider: 'anthropic', model: 'claude-opus-4-7', apiKey: 'k' }, { system: 's', user: 'u' }).init.body);
+  assert.equal('temperature' in anth, false);
+
+  const bodies = [];
+  const fetchImpl = async (_url, init) => {
+    const b = JSON.parse(init.body);
+    bodies.push(b);
+    if ('temperature' in b) return res(400, { error: { message: 'temperature is deprecated for this model' } });
+    return chatOk('{"ok":true}');
+  };
+  const r = await P.chatJSON({ provider: 'openrouter', model: 'anthropic/claude-next', apiKey: 'k' }, { system: 's', user: 'u' }, { fetchImpl });
+  assert.deepStrictEqual(r, { ok: true });
+  assert.equal(bodies.length, 2);
+  assert.equal('temperature' in bodies[0], true);
+  assert.equal('temperature' in bodies[1], false);
+});
+
 test('chatJSON: 답이 잘렸으면 다시 보내지 않고 TRUNCATED, JSON이 아니면 다시 시도', async () => {
   let n = 0;
   const cut = async () => { n++; return res(200, { choices: [{ message: { content: '{"items":[{"id":"s1","translation":"안' }, finish_reason: 'length' }] }); };

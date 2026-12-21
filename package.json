@@ -1,7 +1,7 @@
 {
   "name": "english-video-tutor",
   "productName": "영상 영어 공부",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "영상을 넣으면 받아쓰기 후 한 문장씩 해석·단어·문법을 풀어 주는 로컬 영어 공부 프로그램",
   "main": "main.js",
   "private": true,

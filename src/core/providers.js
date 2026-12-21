@@ -27,7 +27,7 @@ function providerInfo(id, overrides = {}) {
 }
 
 /** 대화 요청 하나를 fetch에 넘길 { url, init } 로 만든다. */
-function buildChatRequest(cfg, { system, user, json = true, maxTokens = 8000, temperature = 0.2 }) {
+function buildChatRequest(cfg, { system, user, json = true, maxTokens = 8000, temperature = 0.2, omitTemperature = false }) {
   const p = providerInfo(cfg.provider, cfg);
   const model = String(cfg.model || '').trim();
   if (!model) throw new Error('설정에서 해석에 쓸 모델을 골라 주세요.');
@@ -38,30 +38,35 @@ function buildChatRequest(cfg, { system, user, json = true, maxTokens = 8000, te
   if (p.kind === 'anthropic') {
     headers['x-api-key'] = cfg.apiKey;
     headers['anthropic-version'] = '2023-06-01';
+    // 최신 Claude 모델은 temperature 설정을 받지 않으므로(오류 400) 기본 생략한다
     return { url: p.base + '/messages', init: { method: 'POST', headers, body: JSON.stringify({
-      model, max_tokens: max, temperature, system, messages: [{ role: 'user', content: user }] }) } };
+      model, max_tokens: max, system, messages: [{ role: 'user', content: user }] }) } };
   }
   if (p.kind === 'gemini') {
     headers['x-goog-api-key'] = cfg.apiKey;
     const name = model.startsWith('models/') ? model : 'models/' + model;
+    const generationConfig = { maxOutputTokens: max, ...(json ? { responseMimeType: 'application/json' } : {}) };
+    if (!omitTemperature) generationConfig.temperature = temperature;
     return { url: p.base + '/' + name + ':generateContent', init: { method: 'POST', headers, body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: 'user', parts: [{ text: user }] }],
-      generationConfig: { temperature, maxOutputTokens: max, ...(json ? { responseMimeType: 'application/json' } : {}) } }) } };
+      generationConfig }) } };
   }
   if (p.kind === 'ollama') {
+    const options = { num_ctx: OLLAMA_CTX, num_predict: max };
+    if (!omitTemperature) options.temperature = temperature;
     return { url: p.base + '/api/chat', init: { method: 'POST', headers, body: JSON.stringify({
-      model, stream: false, ...(json ? { format: 'json' } : {}), options: { temperature, num_ctx: OLLAMA_CTX, num_predict: max },
+      model, stream: false, ...(json ? { format: 'json' } : {}), options,
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) } };
   }
   // OpenAI 및 호환 (OpenRouter·Groq·DeepSeek·LM Studio)
   if (cfg.apiKey) headers.authorization = 'Bearer ' + cfg.apiKey;
   if (p.id === 'openrouter') { headers['HTTP-Referer'] = 'https://github.com/kijung4290'; headers['X-Title'] = 'Video English Tutor'; }
-  const body = { model, temperature, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+  const body = { model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] };
+  if (!omitTemperature && !(p.id === 'openai' && /^(o\d|gpt-5)/i.test(model))) body.temperature = temperature;
   if (json && p.id !== 'custom') body.response_format = { type: 'json_object' };
   // 새 OpenAI 추론 모델은 max_tokens 대신 max_completion_tokens 를 받는다
   if (p.id === 'openai') body.max_completion_tokens = max; else body.max_tokens = max;
-  if (p.id === 'openai' && /^(o\d|gpt-5)/i.test(model)) delete body.temperature;
   return { url: p.base + '/chat/completions', init: { method: 'POST', headers, body: JSON.stringify(body) } };
 }
 
@@ -124,6 +129,8 @@ function apiError(status, bodyText, label) {
 
 /** 출력 토큰 한도를 넘었다는 400 오류인지 */
 const TOO_MANY_TOKENS = /max_tokens|max_completion_tokens|maxOutputTokens|max_output_tokens|num_predict|maximum.{0,60}tokens|tokens.{0,60}(maximum|exceed|limit)/i;
+/** temperature 파라미터를 받지 않는 모델의 400 오류인지 */
+const NO_TEMPERATURE = /temperature.{0,60}(deprecated|not supported|unsupported|does not support|not allowed|must not be set|unrecognized|cannot be set|only.*1(\.0)?)/i;
 
 /** 취소하면 바로 깨는 잠깐 쉬기 */
 function sleep(ms, signal) {
@@ -161,6 +168,11 @@ async function chatJSON(cfg, prompt, { fetchImpl = fetch, signal, tries = 3, tim
         if (res.status === 400 && TOO_MANY_TOKENS.test(body) && cur > 4096) {
           req = { ...req, maxTokens: cur > 8192 ? 8192 : 4096 };
           i--; // 한도 낮추기는 시도 횟수에 넣지 않는다
+          continue;
+        }
+        if (res.status === 400 && !req.omitTemperature && NO_TEMPERATURE.test(body)) {
+          req = { ...req, omitTemperature: true };
+          i--; // temperature 빼고 재시도는 횟수에 넣지 않는다
           continue;
         }
         throw err;
