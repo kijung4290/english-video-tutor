@@ -112,14 +112,14 @@ test('파이프라인: 자막 → 개요 → 묶음 해석, 중간 실패 뒤 �
     return { items };
   };
   const events = [];
-  const pipe = new Pipeline({ store, chat, emit: (c, x) => events.push([c, x]), getSettings: () => ({ asr: {}, level: 'intermediate', batchSize: 2 }), llmConfig: () => ({}), ffmpeg: () => null });
+  const pipe = new Pipeline({ store, chat, emit: (c, x) => events.push([c, x]), getSettings: () => ({ asr: {}, level: 'intermediate', batchSize: 2, autoAnalyze: true }), llmConfig: () => ({}), ffmpeg: () => null });
   await pipe.run(p.id);
   let q = store.load(p.id);
   assert.equal(q.sentences.length, 4);
   assert.equal(q.overview.title_ko, '테스트');
   assert.equal(q.status, 'partial'); assert.match(q.error, /잠깐 실패/);
   assert.equal(q.sentences.filter(s => s.analysis).length, 2, '첫 묶음은 저장됨');
-  await pipe.run(p.id);
+  await pipe.run(p.id, { analyzeAll: true });
   q = store.load(p.id);
   assert.equal(q.status, 'ready');
   assert.deepStrictEqual(q.sentences.map(s => s.analysis.translation), ['해석 s1', '해석 s2', '해석 s3', '해석 s4']);
@@ -156,7 +156,7 @@ test('점검 반영: 실행 중 stop은 작업이 끝날 때까지 기다린다'
   fs.writeFileSync(sub, '1\n00:00:00,000 --> 00:00:02,000\nOne two three. Four five six.\n');
   const p = store.create({ videoPath: path.join(root, 'v.mp4'), subtitlePath: sub });
   const chat = (cfg, prompt, { signal }) => new Promise((res, rej) => { signal.addEventListener('abort', () => setTimeout(() => rej(new Error('취소했어요.')), 50)); });
-  const pipe = new Pipeline({ store, chat, emit: () => {}, getSettings: () => ({ asr: {}, batchSize: 2 }), llmConfig: () => ({}), ffmpeg: () => null });
+  const pipe = new Pipeline({ store, chat, emit: () => {}, getSettings: () => ({ asr: {}, batchSize: 2, autoAnalyze: true }), llmConfig: () => ({}), ffmpeg: () => null });
   pipe.run(p.id);
   await new Promise(r => setTimeout(r, 30));
   assert.ok(pipe.running(p.id));
@@ -259,12 +259,38 @@ test('파이프라인: 답이 잘리면 묶음을 반으로 나눠 다시 보낸
     if (items.length > 1) { const e = new Error('잘림'); e.code = 'TRUNCATED'; throw e; }
     return { items: [null, 'x', { id: items[0].id, translation: 'ok ' + items[0].id }] };
   };
-  const pipe = new Pipeline({ store, chat, emit: () => {}, getSettings: () => ({ asr: {}, batchSize: 4 }), llmConfig: () => ({}), ffmpeg: () => null });
+  const pipe = new Pipeline({ store, chat, emit: () => {}, getSettings: () => ({ asr: {}, batchSize: 4, autoAnalyze: true }), llmConfig: () => ({}), ffmpeg: () => null });
   await pipe.run(p.id);
   const q = store.load(p.id);
   assert.equal(q.status, 'ready');
   assert.deepStrictEqual(sizes, [4, 2, 1, 1, 2, 1, 1]);
   assert.ok(q.sentences.every(s => s.analysis.translation.startsWith('ok')), 'null·글자 항목은 무시');
+});
+
+test('파이프라인: 기본(수동) 모드에서는 받아쓰기까지만 하고 선택한 문장만 AI로 푼다', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'evt-manual-'));
+  const store = new Store(path.join(root, 'projects'));
+  const sub = path.join(root, 'a.srt');
+  fs.writeFileSync(sub, '1\n00:00:00,000 --> 00:00:06,000\nFirst sentence is here. Second sentence is now.\n');
+  const p = store.create({ videoPath: path.join(root, 'v.mp4'), subtitlePath: sub });
+  let calls = 0;
+  const chat = async (_cfg, prompt) => {
+    calls++;
+    const items = JSON.parse(prompt.user.split('문장:\n').pop());
+    return { items: items.map(x => ({ id: x.id, translation: '해석 ' + x.id })) };
+  };
+  const pipe = new Pipeline({ store, chat, emit: () => {}, getSettings: () => ({ asr: {}, batchSize: 4, autoAnalyze: false }), llmConfig: () => ({}), ffmpeg: () => null });
+  await pipe.run(p.id);
+  let q = store.load(p.id);
+  assert.equal(q.status, 'transcribed');
+  assert.equal(calls, 0, 'AI를 자동으로 부르지 않음');
+  assert.equal(q.sentences.length, 2);
+  await pipe.reanalyze(p.id, 's2');
+  q = store.load(p.id);
+  assert.equal(calls, 1, '선택한 한 문장만 호출');
+  assert.equal(q.sentences[0].analysis, undefined);
+  assert.equal(q.sentences[1].analysis.translation, '해석 s2');
+  store.remove(p.id);
 });
 
 test('자막: HTML 기호 풀기, UTF-8이 아닌 파일 읽기', () => {

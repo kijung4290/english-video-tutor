@@ -24,6 +24,7 @@ const DEFAULTS = {
   asr: { engine: 'local', localModel: 'small', python: 'py -3', apiProvider: 'openai', apiModel: 'whisper-1', lang: 'en' },
   level: 'intermediate',
   batchSize: 6,
+  autoAnalyze: false,
   ffmpeg: '',
   ytdlp: '',
 };
@@ -135,7 +136,8 @@ function registerIpc() {
     if ('ytdlp' in patch && patch.ytdlp && !(/yt-dlp(\.exe)?$/i.test(patch.ytdlp) && fs.existsSync(patch.ytdlp))) throw new Error('yt-dlp.exe 파일 경로를 적어 주세요.');
     if ('level' in patch && !LEVELS[patch.level]) throw new Error('수준을 다시 골라 주세요.');
     if ('batchSize' in patch) patch.batchSize = Math.max(1, Math.min(12, Math.round(+patch.batchSize) || 6));
-    const allowed = ['llm', 'models', 'bases', 'asr', 'level', 'batchSize', 'ffmpeg', 'ytdlp'];
+    if ('autoAnalyze' in patch) patch.autoAnalyze = Boolean(patch.autoAnalyze);
+    const allowed = ['llm', 'models', 'bases', 'asr', 'level', 'batchSize', 'autoAnalyze', 'ffmpeg', 'ytdlp'];
     for (const k of Object.keys(patch || {})) {
       if (!allowed.includes(k)) continue;
       settings[k] = typeof patch[k] === 'object' && !Array.isArray(patch[k]) ? { ...settings[k], ...patch[k] } : patch[k];
@@ -197,7 +199,8 @@ function registerIpc() {
     store.save(p);
     return true;
   });
-  handle('run:start', id => { pipeline.run(id).catch(() => {}); return true; });
+  handle('run:start', (id, opts) => { pipeline.run(id, { analyzeAll: !!(opts && opts.analyzeAll) }).catch(() => {}); return true; });
+  handle('run:overview', id => pipeline.buildOverview(id));
   handle('run:cancel', id => { pipeline.cancel(id); return true; });
   handle('run:reanalyze', (id, sid) => pipeline.reanalyze(id, sid));
   handle('export', async (id, kind, onlyStars) => {

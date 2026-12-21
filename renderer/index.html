@@ -135,8 +135,9 @@
     <h3>공부 설정</h3>
     <div class="grid-2">
       <div class="input-group"><label for="level">내 영어 수준</label><select class="clay-input" id="level"></select></div>
-      <div class="input-group"><label for="batch">한 번에 보낼 문장 수</label><select class="clay-input" id="batch"><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option></select></div>
+      <div class="input-group"><label for="batch">전체 풀기 시 한 번에 보낼 문장 수</label><select class="clay-input" id="batch"><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option></select></div>
     </div>
+    <label class="check-label small" style="margin-bottom:12px"><input type="checkbox" class="clay-check" id="autoAnalyze"> 영상 넣을 때 개요·전체 문장 자동으로 풀기 <span class="muted">— 끄면 선택한 문장만 AI API를 써요</span></label>
     <div class="grid-2">
       <div class="input-group"><label for="ffmpeg">ffmpeg.exe 위치 (비워 두면 자동)</label><input class="clay-input" id="ffmpeg" autocomplete="off"></div>
       <div class="input-group"><label for="ytdlp">yt-dlp.exe 위치 (유튜브용, 비워 두면 자동)</label><input class="clay-input" id="ytdlp" autocomplete="off"></div>

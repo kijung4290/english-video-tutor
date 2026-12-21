@@ -43,23 +43,30 @@ class Pipeline {
     this.d.emit('progress', { id: p.id, stage, pct: Math.max(0, Math.min(1, pct || 0)), message, ...extra });
   }
 
-  /** 끝나지 않은 단계부터 이어서 한다. */
-  run(id) {
+  /** 끝나지 않은 단계부터 이어서 한다. analyzeAll이 거짓이고 autoAnalyze 설정도 꺼져 있으면 받아쓰기까지만 한다. */
+  run(id, opts = {}) {
     if (this.jobs.has(id)) return this.jobs.get(id).done;
     const p = this.d.store.load(id); // 못 불러오면 여기서 오류 (작업 표시를 남기지 않는다)
     const ctrl = new AbortController();
     const job = { ctrl, done: null };
-    job.done = this.work(p, ctrl).finally(() => this.jobs.delete(id));
+    job.done = this.work(p, ctrl, opts).finally(() => this.jobs.delete(id));
     this.jobs.set(id, job);
     return job.done;
   }
 
-  async work(p, ctrl) {
+  async work(p, ctrl, { analyzeAll = false } = {}) {
     const { store } = this.d;
     try {
       p.error = '';
       if (p.sourceUrl && (!p.videoPath || !fs.existsSync(p.videoPath))) await this.downloadSource(p, ctrl.signal);
       if (!p.sentences.length) await this.transcribe(p, ctrl.signal);
+      const shouldAnalyze = analyzeAll || Boolean(this.d.getSettings().autoAnalyze);
+      if (!shouldAnalyze) {
+        p.status = p.sentences.every(s => s.analysis) ? 'ready' : (p.sentences.some(s => s.analysis) ? 'partial' : 'transcribed');
+        store.save(p);
+        this.progress(p, 'done', 1, '받아쓰기 완료 · 풀 문장을 선택해 주세요.');
+        return;
+      }
       if (!p.overview) await this.overview(p, ctrl.signal);
       await this.analyzeAll(p, ctrl.signal);
       p.status = 'ready';
@@ -203,7 +210,7 @@ class Pipeline {
     this.d.emit('sentences', { id: p.id, items: batch.filter(x => x.analysis).map(x => ({ id: x.id, analysis: x.analysis })) });
   }
 
-  /** 한 문장만 다시 풀기 (화면의 [다시 풀기]) */
+  /** 한 문장만 다시 풀기 (화면의 [이 문장 풀기]·[다시 풀기]) */
   async reanalyze(id, sid) {
     const p = this.d.store.load(id);
     const sen = p.sentences.find(x => x.id === sid);
@@ -211,6 +218,14 @@ class Pipeline {
     // 기존 해석은 새 답이 올 때까지 그대로 둔다 (그 사이 다른 저장이 일어나도 해석이 사라지지 않게)
     await this.analyzeBatch(p, [sen], undefined);
     return sen.analysis;
+  }
+
+  /** 개요만 따로 만들기 (수동 모드에서 사용자가 원할 때 1회 호출) */
+  async buildOverview(id) {
+    const p = this.d.store.load(id);
+    if (!p.sentences.length) throw new Error('아직 받아쓰기가 끝나지 않았어요.');
+    await this.overview(p, new AbortController().signal);
+    return p.overview;
   }
 }
 

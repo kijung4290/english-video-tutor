@@ -40,7 +40,7 @@
     await renderProjects();
     renderEngineLine();
   }
-  const STATUS = { new: '준비 중', downloading: '내려받는 중', transcribing: '받아쓰는 중', analyzing: '푸는 중', ready: '완료', partial: '멈춤', error: '오류' };
+  const STATUS = { new: '준비 중', downloading: '내려받는 중', transcribing: '받아쓰는 중', transcribed: '받아쓰기 완료', analyzing: '푸는 중', ready: '완료', partial: '일부 완료', error: '오류' };
   async function renderProjects() {
     const list = await guard(() => window.api.listProjects()) || [];
     $('projCount').textContent = list.length ? list.length + '개' : '';
@@ -65,8 +65,9 @@
     if (!cfg) return;
     const s = cfg.settings, p = cfg.providers[s.llm.provider] || { label: s.llm.provider, needsKey: true };
     const asr = s.asr.engine === 'api' ? '받아쓰기 API (' + s.asr.apiProvider + ' · ' + (s.asr.apiModel || '') + ')' : '이 PC Whisper ' + s.asr.localModel;
+    const mode = s.autoAnalyze ? '자동 전체 풀이' : '선택한 문장만 풀이';
     const ready = s.llm.model && (!p.needsKey || cfg.keys[s.llm.provider]);
-    $('engineLine').innerHTML = `받아쓰기 <b>${esc(asr)}</b> · 해석 <b>${esc(p.label)}${s.llm.model ? ' · ' + esc(s.llm.model) : ''}</b> · 수준 <b>${esc((cfg.levels[s.level] || '').split(' ')[0])}</b>` +
+    $('engineLine').innerHTML = `받아쓰기 <b>${esc(asr)}</b> · 해석 <b>${esc(p.label)}${s.llm.model ? ' · ' + esc(s.llm.model) : ''}</b> · <b>${mode}</b>` +
       (ready ? '' : ` — <span class="bad">설정에서 해석 AI의 키와 모델을 먼저 정해 주세요</span>`);
   }
   $('projects').addEventListener('click', async e => {
@@ -164,7 +165,10 @@
       pct = runState && runState.stage === 'analyze' ? done / Math.max(1, total) : runState ? runState.pct : 0;
       btn = '멈추기';
     } else if (total && done === total) { text = '모든 문장을 풀었어요 ✓'; pct = 1; btn = ''; }
-    else { text = p.error ? '⚠ ' + p.error : total ? done + ' / ' + total + ' 문장 풀었어요' : '아직 시작 전이에요'; pct = total ? done / total : 0; btn = total ? '이어서 풀기' : '다시 시작'; }
+    else if (p.error) { text = '⚠ ' + p.error; pct = total ? done / total : 0; btn = total ? '나머지 풀기' : '다시 시작'; }
+    else if (total && done === 0) { text = '받아쓰기 완료 · 문장을 골라 풀어 보세요'; pct = 0; btn = '전체 풀기'; }
+    else if (total) { text = done + ' / ' + total + ' 문장 풀었어요'; pct = done / total; btn = '나머지 풀기'; }
+    else { text = '아직 시작 전이에요'; pct = 0; btn = '다시 시작'; }
     $('runText').textContent = text; $('runText').title = text;
     $('runText').classList.toggle('err', !!(p.error && !p.running));
     $('runFill').style.width = Math.round(pct * 100) + '%';
@@ -173,16 +177,28 @@
   $('runBtn').addEventListener('click', async () => {
     if (!project) return;
     if ($('runBtn').textContent === '멈추기') { await guard(() => window.api.cancel(project.id)); return; }
-    runState = { stage: 'analyze', pct: 0, message: '다시 시작하는 중이에요' }; project.running = true; project.error = ''; renderRun();
-    await guard(() => window.api.start(project.id));
+    const analyzeAll = $('runBtn').textContent !== '다시 시작';
+    runState = { stage: analyzeAll ? 'analyze' : 'download', pct: 0, message: analyzeAll ? '전체 풀기를 시작하는 중이에요' : '다시 시작하는 중이에요' }; project.running = true; project.error = ''; renderRun();
+    await guard(() => window.api.start(project.id, { analyzeAll }));
   });
 
   function renderOverview() {
     const o = project.overview;
-    $('overviewBox').hidden = !o;
+    const hasSentences = project.sentences && project.sentences.length > 0;
+    $('overviewBox').hidden = !o && !hasSentences;
     $('ovLevel').hidden = !(o && o.level);
     if (o && o.level) $('ovLevel').textContent = o.level;
-    if (!o) return;
+    if (!o) {
+      $('overview').innerHTML = `<div class="row-btns" style="margin-top:8px;justify-content:space-between"><span class="muted small">필요할 때만 영상 전체 요약·핵심 단어를 AI로 만들 수 있어요 (1회 호출).</span><button class="btn btn-weak btn-sm" type="button" id="mkOverviewBtn">개요 만들기</button></div>`;
+      const btn = $('mkOverviewBtn');
+      if (btn) btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = '만드는 중…';
+        const r = await guard(() => window.api.buildOverview(project.id));
+        if (r) { project.overview = r; $('pTitle').textContent = r.title_ko || project.title; renderOverview(); toast('개요를 만들었어요.'); }
+        else { btn.disabled = false; btn.textContent = '개요 만들기'; }
+      });
+      return;
+    }
     $('overview').innerHTML = `<div class="ov">
       <div><span class="badge badge-yellow">${esc(o.level || '?')}</span> <span class="muted">${esc(o.level_reason || '')}</span></div>
       <p>${esc(o.summary_ko)}</p>
@@ -199,7 +215,7 @@
     const items = list.map((s, i) => ({ s, i })).filter(x => filter === 'all' || x.s.star);
     $('sentences').innerHTML = items.length ? items.map(({ s, i }) => `<li class="sen${i === cur ? ' cur' : ''}" data-i="${i}" tabindex="0">
       <span class="t">${fmt(s.start)}</span>
-      <span><span class="en">${esc(s.text)}</span><span class="ko${s.analysis ? '' : ' wait'}">${s.analysis ? esc(s.analysis.translation) : '풀이를 기다리는 중…'}</span></span>
+      <span><span class="en">${esc(s.text)}</span><span class="ko${s.analysis ? '' : ' wait'}">${s.analysis ? esc(s.analysis.translation) : '선택해서 풀기'}</span></span>
       <button class="star${s.star ? ' on' : ''}" type="button" data-star="${i}" aria-label="별표" aria-pressed="${!!s.star}">⭐</button></li>`).join('')
       : `<li class="empty">${list.length ? '별표한 문장이 없어요.' : project.status === 'error' ? '받아쓰기에 실패했어요. 위의 오류를 확인해 주세요.' : '받아쓰기가 끝나면 문장이 여기에 나와요.'}</li>`;
     if (scroll) scrollCur(); else box.scrollTop = keepTop;
@@ -264,8 +280,8 @@
     const hidden = dict && !revealed;
     if (!a) {
       panel.innerHTML = head + `<p class="big-en">${hidden ? '🙈 들리는 대로 받아 적어 보세요' : esc(s.text)}</p>` +
-        `<div class="waiting"><img src="vendor/park-7.png" alt=""><p>${project.running ? '이 문장은 곧 풀려요. 고른 문장 근처부터 먼저 풀어요.' : '아직 풀지 않은 문장이에요. 위의 [이어서 풀기]를 누르거나 이 문장만 풀어 보세요.'}</p>
-        ${project.running ? '' : '<button class="btn btn-primary" type="button" data-act="redo">이 문장 풀기</button>'}</div>`;
+        `<div class="waiting"><img src="vendor/park-7.png" alt=""><p>${project.running ? '이 문장도 곧 풀려요. 기다리지 않고 지금 이 문장만 먼저 풀 수 있어요.' : '선택한 문장만 AI API로 풀어요. 필요한 문장에서 아래 버튼을 눌러 주세요.'}</p>
+        <button class="btn btn-primary" type="button" data-act="redo">이 문장 풀기</button></div>`;
       return;
     }
     const sec = (title, body) => body ? `<div class="blk"><h3>${title}</h3>${body}</div>` : '';
@@ -290,7 +306,7 @@
     if (b.dataset.act === 'redo') {
       b.disabled = true; b.textContent = '푸는 중…';
       const a = await guard(() => window.api.reanalyze(project.id, s.id));
-      if (a) { s.analysis = a; renderList(); renderPanel(); toast('다시 풀었어요.'); } else { b.disabled = false; b.textContent = '다시 풀기'; }
+      if (a) { s.analysis = a; renderRun(); renderList(); renderPanel(); toast('풀었어요.'); } else { b.disabled = false; b.textContent = s.analysis ? '다시 풀기' : '이 문장 풀기'; }
     }
   });
 
@@ -436,6 +452,7 @@
     $('llmModel').value = s.llm.model || '';
     $('level').innerHTML = Object.entries(cfg.levels).map(([k, v]) => `<option value="${esc(k)}"${k === s.level ? ' selected' : ''}>${esc(v.split(' (')[0])} — ${esc(v.split('). ')[0].split('(')[1] || '')}</option>`).join('');
     $('batch').value = String(s.batchSize);
+    $('autoAnalyze').checked = Boolean(s.autoAnalyze);
     $('ffmpeg').value = s.ffmpeg || '';
     $('ytdlp').value = s.ytdlp || '';
     $('asrModel').value = s.asr.localModel; $('asrPython').value = s.asr.python;
@@ -508,6 +525,7 @@
   $('asrApiModel').addEventListener('change', () => saveSet({ asr: { apiModel: $('asrApiModel').value.trim() } }));
   $('level').addEventListener('change', () => saveSet({ level: $('level').value }));
   $('batch').addEventListener('change', () => saveSet({ batchSize: +$('batch').value }));
+  $('autoAnalyze').addEventListener('change', () => saveSet({ autoAnalyze: $('autoAnalyze').checked }));
   $('ffmpeg').addEventListener('change', async () => { await saveSet({ ffmpeg: $('ffmpeg').value.trim() }); checkTools(); });
   $('ytdlp').addEventListener('change', async () => { await saveSet({ ytdlp: $('ytdlp').value.trim() }); checkTools(); });
   async function checkTools() {
