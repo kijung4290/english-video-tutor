@@ -81,6 +81,7 @@ function emit(type, payload) {
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 980, minHeight: 640, backgroundColor: '#ECEEF2', title: '영상 영어 공부', autoHideMenuBar: true,
+    icon: path.join(__dirname, 'build', 'icon.ico'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));

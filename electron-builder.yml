@@ -12,8 +12,10 @@ files:
   - renderer/**/*
   - src/**/*
   - scripts/**/*
+  - build/icon.ico
   - package.json
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:
@@ -21,6 +23,8 @@ win:
   signExecutable: false
 nsis:
   artifactName: EnglishVideoTutor-Setup-${version}-${arch}.${ext}
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   oneClick: false
   perMachine: false
   allowElevation: false
