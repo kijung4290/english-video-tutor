@@ -7,7 +7,8 @@ const { pathToFileURL } = require('url');
 const { Store } = require('./src/core/store');
 const { Pipeline } = require('./src/core/pipeline');
 const { PROVIDERS, providerInfo, listModels, chatJSON } = require('./src/core/providers');
-const { LEVELS } = require('./src/core/prompts');
+const { LEVELS, SITUATIONS, writingTutorPrompt, normalizeTutorResult } = require('./src/core/prompts');
+const { TutorStore } = require('./src/core/tutorStore');
 const { findFfmpeg } = require('./src/core/media');
 const { checkLocal, validPython } = require('./src/core/transcribe');
 const { parseYoutubeUrl, findYtDlp } = require('./src/core/youtube');
@@ -29,7 +30,7 @@ const DEFAULTS = {
   ytdlp: '',
 };
 
-let win, store, pipeline, settings, keys = {}, ffmpegPath, ytdlpTool;
+let win, store, tutorStore, pipeline, settings, keys = {}, ffmpegPath, ytdlpTool;
 // 시험할 때만 쓰는 설정 폴더 (평소 설정을 건드리지 않게)
 if (process.env.EVT_USER_DATA) app.setPath('userData', process.env.EVT_USER_DATA);
 const userFile = name => path.join(app.getPath('userData'), name);
@@ -217,6 +218,20 @@ function registerIpc() {
     return r.filePath;
   });
   handle('open:external', url => { if (/^https:\/\//.test(url)) shell.openExternal(url); return true; });
+  handle('tutor:list', () => tutorStore.list());
+  handle('tutor:ask', async input => {
+    input = input || {};
+    const text = String(input.text || '').trim();
+    const intent = String(input.intent || '').trim().slice(0, 500);
+    const situation = SITUATIONS[input.situation] ? input.situation : 'daily';
+    if (!text) throw new Error('하고 싶은 말을 영어로 먼저 적어 주세요.');
+    if (text.length > 2000) throw new Error('문장이 너무 길어요. 2,000자 이내로 나눠서 물어봐 주세요.');
+    const raw = await chatJSON(llmConfig(), writingTutorPrompt({ text, intent, situation, level: settings.level }));
+    const result = normalizeTutorResult(raw);
+    return tutorStore.add({ text, intent, situation, result });
+  });
+  handle('tutor:star', (id, on) => tutorStore.setStar(String(id || ''), Boolean(on)));
+  handle('tutor:delete', id => tutorStore.remove(String(id || '')));
 }
 
 function csvCell(v) {
@@ -270,6 +285,7 @@ app.whenReady().then(() => {
   settings = loadSettings();
   loadKeys();
   store = new Store(userFile('projects'));
+  tutorStore = new TutorStore(userFile('tutor-history.json'));
   pipeline = new Pipeline({
     store, emit, getSettings: () => settings, llmConfig, asrKey: getKey,
     ffmpeg: () => (ffmpegPath === undefined ? (ffmpegPath = findFfmpeg(settings.ffmpeg)) : ffmpegPath),

@@ -93,4 +93,71 @@ function normalizeAnalysis(raw) {
   };
 }
 
-module.exports = { LEVELS, overviewPrompt, sentencesPrompt, normalizeAnalysis };
+const SITUATIONS = {
+  daily: '일상 대화 (친구·지인·동료와 편한 대화)',
+  work: '업무·비즈니스 (회의·협업·상사/거래처)',
+  email: '이메일·메시지 (간결하고 정중한 서면 표현)',
+  travel: '여행·외출 (공항·식당·호텔·쇼핑)',
+  presentation: '발표·설명 (논리적이고 또렷한 말하기)',
+};
+
+/** 글쓰기·말하기 튜터 요청 문구 */
+function writingTutorPrompt({ text, intent = '', situation = 'daily', level = 'intermediate' } = {}) {
+  const sit = SITUATIONS[situation] || SITUATIONS.daily;
+  return {
+    system: [
+      '당신은 한국인 학습자를 돕는 친절하고 실전적인 영어 글쓰기·말하기 튜터입니다.',
+      '사용자가 적은 영어 문장(또는 한국어가 섞인 초안)을 보고, 문법·어휘·어순·뉘앙스를 짚어 주고 실제 원어민이 상황에 따라 다르게 말하는 다양한 예시를 알려 줍니다.',
+      '설명은 모두 한국어로 짧고 명확하게 쓰고, 영어 예문은 자연스러운 영어 그대로 둡니다.',
+      '답은 설명 없이 JSON 객체 하나만 출력합니다.',
+    ].join('\n'),
+    maxTokens: 3500,
+    user: `학습자 수준: ${levelText(level)}
+상황: ${sit}
+${intent ? `원래 하고 싶었던 말(한국어): "${intent}"\n` : ''}학습자가 작성한 문장:
+"${text}"
+
+아래 JSON 형식으로 답해 주세요.
+{
+  "summary_ko": "잘 쓴 점과 고칠 핵심을 담은 한 줄 총평",
+  "corrected": "의미는 그대로 살리고 이 상황에 가장 자연스럽게 고친 영어 문장",
+  "corrected_ko": "고친 문장의 자연스러운 한국어 뜻",
+  "corrections": [
+    { "from": "원래 표현", "to": "고친 표현", "type": "문법|어휘|어순|뉘앙스|철자", "explain": "왜 바꾸면 좋은지 쉽게 설명" }
+  ],
+  "alternatives": [
+    { "style": "캐주얼|정중·격식|원어민 구어체|더 간결하게", "en": "실제로 다르게 표현하는 영어 문장", "ko": "한국어 뜻", "note": "어떤 상황·뉘앙스에 어울리는지 한 줄" }
+  ],
+  "speaking_tip": "말할 때 강세·연음·억양·멈춤 팁 (없으면 빈 글자)"
+}
+- 이미 완벽하고 자연스러운 문장이라도 corrections는 빈 배열([])로 두고, 더 다양한 표현을 alternatives에 4~5개 채워 주세요.
+- alternatives는 캐주얼, 정중·격식, 원어민 구어체, 더 간결하게 등 결이 분명히 다른 예시 4~5개를 제시합니다.`,
+  };
+}
+
+/** 튜터 응답을 화면에 안전하게 쓸 모양으로 다듬는다. */
+function normalizeTutorResult(raw) {
+  raw = raw && typeof raw === 'object' ? raw : {};
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const str = (v) => (v === null || v === undefined ? '' : String(v)).trim();
+  return {
+    summary_ko: str(raw.summary_ko),
+    corrected: str(raw.corrected),
+    corrected_ko: str(raw.corrected_ko),
+    corrections: arr(raw.corrections).filter(c => c && typeof c === 'object').map(c => ({
+      from: str(c.from),
+      to: str(c.to),
+      type: str(c.type) || '표현',
+      explain: str(c.explain),
+    })).filter(c => c.from || c.to || c.explain),
+    alternatives: arr(raw.alternatives).filter(a => a && typeof a === 'object').map(a => ({
+      style: str(a.style) || '다른 표현',
+      en: str(a.en),
+      ko: str(a.ko),
+      note: str(a.note),
+    })).filter(a => a.en),
+    speaking_tip: str(raw.speaking_tip),
+  };
+}
+
+module.exports = { LEVELS, SITUATIONS, overviewPrompt, sentencesPrompt, normalizeAnalysis, writingTutorPrompt, normalizeTutorResult };

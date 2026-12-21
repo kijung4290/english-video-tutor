@@ -13,7 +13,7 @@
 <main id="home" class="home">
   <header class="topbar">
     <div class="brand"><img src="vendor/app-icon.png" alt="영상 영어 공부" class="brand-park"><div><h1>영상 영어 공부</h1><p>영상을 넣으면 한 문장씩 해석·단어·문법을 풀어 드려요</p></div></div>
-    <div class="row-btns"><button class="btn btn-weak btn-sm update-pill" id="updateBadge" type="button" hidden></button><button class="btn btn-secondary icon" id="themeBtn" type="button" title="밤 모드" aria-pressed="false">☾</button><button class="btn btn-secondary" id="settingsBtn" type="button">⚙ 설정</button></div>
+    <div class="row-btns"><button class="btn btn-weak btn-sm update-pill" id="updateBadge" type="button" hidden></button><button class="btn btn-weak" id="openTutorBtn" type="button">✍️ 쓰기 · 말하기 튜터</button><button class="btn btn-secondary icon" id="themeBtn" type="button" title="밤 모드" aria-pressed="false">☾</button><button class="btn btn-secondary" id="settingsBtn" type="button">⚙ 설정</button></div>
   </header>
 
   <section class="clay-surface drop" id="drop" tabindex="0" aria-label="영상 넣기">
@@ -93,6 +93,58 @@
     </section>
 
     <section class="right clay-surface" id="panel" aria-live="polite"></section>
+  </div>
+</main>
+
+<!-- 쓰기 · 말하기 튜터 화면 -->
+<main id="tutor" class="tutor" hidden>
+  <header class="study-bar">
+    <button class="btn btn-secondary btn-sm" id="tutorBackBtn" type="button">← 듣기 · 단어</button>
+    <div class="study-title"><strong>✍️ 쓰기 · 말하기 튜터</strong><span class="muted">하고 싶은 말을 영어로 적으면 문법 교정과 다양한 원어민 표현을 알려 드려요</span></div>
+    <div class="row-btns">
+      <button class="btn btn-weak btn-sm update-pill" id="updateBadge3" type="button" hidden></button>
+      <button class="btn btn-secondary btn-sm icon" id="themeBtn3" type="button" title="밤 모드" aria-label="밤 모드" aria-pressed="false">☾</button>
+      <button class="btn btn-secondary btn-sm icon" id="settingsBtn3" type="button" title="설정" aria-label="설정">⚙</button>
+    </div>
+  </header>
+
+  <div class="tutor-grid">
+    <section class="tutor-left">
+      <div class="clay-surface tutor-compose">
+        <div class="tutor-sits" role="group" aria-label="상황">
+          <button class="chip" type="button" data-sit="daily" aria-pressed="true">일상 대화</button>
+          <button class="chip" type="button" data-sit="work" aria-pressed="false">업무·비즈니스</button>
+          <button class="chip" type="button" data-sit="email" aria-pressed="false">이메일·메시지</button>
+          <button class="chip" type="button" data-sit="travel" aria-pressed="false">여행·외출</button>
+          <button class="chip" type="button" data-sit="presentation" aria-pressed="false">발표·설명</button>
+        </div>
+        <div class="input-group">
+          <label for="tutorInput">내가 하고 싶은 영어 문장</label>
+          <textarea class="clay-input tutor-textarea" id="tutorInput" maxlength="2000" placeholder="예) I want to ask you can we change the meeting time to tomorrow?"></textarea>
+        </div>
+        <div class="input-group">
+          <label for="tutorIntent">원래 하고 싶었던 말 <span class="muted">(선택 · 한국어)</span></label>
+          <input class="clay-input" id="tutorIntent" maxlength="500" autocomplete="off" placeholder="예) 회의 시간을 내일로 바꿀 수 있을지 정중하게 물어보고 싶어요">
+        </div>
+        <div class="tutor-actions">
+          <span class="muted small" id="tutorCount">0 / 2,000자 · Ctrl+Enter 전송</span>
+          <button class="btn btn-primary" id="tutorAskBtn" type="button">튜터에게 물어보기</button>
+        </div>
+      </div>
+
+      <div class="clay-surface list-box tutor-history-box">
+        <div class="list-head">
+          <strong>연습 기록 <span id="tutorHistCount"></span></strong>
+          <div class="clay-sunken segmented filt" role="group" aria-label="보기">
+            <button class="seg-btn active" type="button" data-tfilter="all">전체</button>
+            <button class="seg-btn" type="button" data-tfilter="star">⭐ 별표</button>
+          </div>
+        </div>
+        <ol class="sentences" id="tutorList"></ol>
+      </div>
+    </section>
+
+    <section class="right clay-surface" id="tutorPanel" aria-live="polite"></section>
   </div>
 </main>
 

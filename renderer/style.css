@@ -168,6 +168,38 @@ body.pj.night-mode { color-scheme: dark; }
 .pj .update-row #updateState { flex: 1; min-width: 180px; }
 .pj .toast { z-index: 300; }
 
+/* 쓰기 · 말하기 튜터 */
+.pj .tutor { height: 100%; display: grid; grid-template-rows: auto 1fr; }
+.pj .tutor-grid { display: grid; grid-template-columns: minmax(390px, 0.95fr) minmax(420px, 1.15fr); gap: 16px; padding: 0 18px 16px; min-height: 0; }
+.pj .tutor-left { display: grid; grid-template-rows: auto minmax(160px, 1fr); gap: 12px; min-height: 0; }
+.pj .tutor-compose { padding: 16px 18px; display: grid; gap: 10px; border-radius: 22px; }
+.pj .tutor-compose .input-group { margin-bottom: 0; }
+.pj .tutor-compose .input-group label { margin-bottom: 5px; font-size: .84rem; }
+.pj .tutor-compose .clay-input { padding: 10px 13px; font-size: .92rem; }
+.pj .tutor-textarea { min-height: 104px; max-height: 200px; resize: vertical; line-height: 1.5; font-family: inherit; }
+.pj .tutor-sits { display: flex; flex-wrap: wrap; gap: 6px; }
+.pj .tutor-sits .chip { padding: 6px 11px; font-size: .8rem; }
+.pj .tutor-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 2px; }
+.pj .tutor-summary { font-size: .94rem; font-weight: 600; color: var(--clay-blue-text); margin: 4px 0 14px; line-height: 1.5; }
+.pj .tutor-orig { padding: 10px 14px; border-radius: 14px; font-size: .9rem; color: var(--ink-secondary); }
+.pj .tutor-orig b { display: block; font-size: .76rem; margin-bottom: 3px; color: var(--ink-secondary); }
+.pj .tutor-fix { padding: 12px 14px; border-radius: 16px; margin-bottom: 8px; border-left: 4px solid var(--clay-blue); display: grid; gap: 5px; }
+.pj .tutor-fix .diff { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: .95rem; }
+.pj .tutor-fix del { color: var(--clay-red); text-decoration: line-through; }
+.pj .tutor-fix ins { color: var(--clay-blue-text); text-decoration: none; font-weight: 800; }
+.pj .tutor-fix p { font-size: .88rem; line-height: 1.5; margin: 0; }
+.pj .tutor-alt { padding: 12px 14px; border-radius: 16px; margin-bottom: 8px; display: grid; gap: 5px; }
+.pj .tutor-alt-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pj .tutor-alt .en { font-size: 1.02rem; font-weight: 750; line-height: 1.45; }
+.pj .tutor-alt .ko { font-size: .88rem; color: var(--ink-secondary); }
+.pj .tutor-alt .note { font-size: .8rem; color: var(--ink-secondary); }
+.pj .tutor-hist-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: start; }
+.pj .tutor-hist-item .del { border: none; background: none; color: var(--ink-muted); cursor: pointer; font-size: .9rem; padding: 2px 5px; border-radius: 6px; }
+.pj .tutor-hist-item .del:hover { background: var(--surface-sub); color: var(--clay-red); }
+.pj .tutor-hist-top { display: flex; gap: 6px; align-items: center; margin-bottom: 2px; }
+.pj .tutor-hist-top .badge { font-size: .7rem; padding: 2px 7px; }
+.pj.night-mode .tutor-fix ins { color: #8CC0FF; }
+
 /* 1366×768·1280×720 같은 낮은 창에서 왼쪽(영상·개요·문장 목록) 높이 배분 */
 @media (max-height: 800px) {
   .pj .study-bar { padding: 8px 16px; }
@@ -176,6 +208,9 @@ body.pj.night-mode { color-scheme: dark; }
   .pj .player video { max-height: clamp(145px, 24vh, 195px); }
   .pj .overview { max-height: 17vh; padding: 8px 14px; }
   .pj .right { padding: 18px 20px; }
+  .pj .tutor-grid { padding: 0 16px 12px; gap: 14px; }
+  .pj .tutor-compose { padding: 12px 16px; gap: 8px; }
+  .pj .tutor-textarea { min-height: 84px; }
 }
 
 @media (max-width: 1100px) {
@@ -186,5 +221,8 @@ body.pj.night-mode { color-scheme: dark; }
   .pj .list-box { max-height: 300px; min-height: 180px; }
   .pj .right { overflow: visible; flex: 0 0 auto; }
   .pj .run-track { width: 90px; }
+  .pj .tutor-grid { display: flex; flex-direction: column; overflow-y: auto; }
+  .pj .tutor-left { display: flex; flex-direction: column; flex: 0 0 auto; min-height: auto; }
+  .pj .tutor-history-box { max-height: 280px; min-height: 160px; }
 }
 @media (prefers-reduced-motion: reduce) { .pj * { transition: none !important; } }

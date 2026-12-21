@@ -23,20 +23,22 @@
     const n = pref('evt-night');
     document.body.classList.toggle('night-mode', n);
     const label = n ? '낮 모드' : '밤 모드';
-    ['themeBtn', 'themeBtn2'].forEach(id => {
+    ['themeBtn', 'themeBtn2', 'themeBtn3'].forEach(id => {
       const b = $(id);
+      if (!b) return;
       b.textContent = n ? '☀' : '☾';
       b.title = label;
       b.setAttribute('aria-label', label);
       b.setAttribute('aria-pressed', String(n));
     });
   }
-  ['themeBtn', 'themeBtn2'].forEach(id => $(id).addEventListener('click', () => { pref('evt-night', !pref('evt-night')); applyTheme(); }));
+  ['themeBtn', 'themeBtn2', 'themeBtn3'].forEach(id => $(id).addEventListener('click', () => { pref('evt-night', !pref('evt-night')); applyTheme(); }));
 
   /* ── 홈 ── */
   async function showHome() {
+    stopSpeech();
     project = null; video.pause(); video.removeAttribute('src'); video.load();
-    $('study').hidden = true; $('home').hidden = false;
+    $('study').hidden = true; $('tutor').hidden = true; $('home').hidden = false;
     await renderProjects();
     renderEngineLine();
   }
@@ -121,7 +123,7 @@
     const p = await guard(() => window.api.getProject(id));
     if (!p) return;
     project = p; revealed = false;
-    $('home').hidden = true; $('study').hidden = false;
+    $('home').hidden = true; $('tutor').hidden = true; $('study').hidden = false;
     $('pTitle').textContent = (p.overview && p.overview.title_ko) || p.title;
     $('pFile').textContent = p.sourceUrl || p.videoPath;
     const downloading = p.status === 'downloading' && !p.videoUrl;
@@ -442,7 +444,7 @@
     layer.classList.remove('open'); layer.inert = true; renderEngineLine();
     if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
   }
-  ['settingsBtn', 'settingsBtn2'].forEach(id => $(id).addEventListener('click', openSettings));
+  ['settingsBtn', 'settingsBtn2', 'settingsBtn3'].forEach(id => $(id).addEventListener('click', openSettings));
   layer.addEventListener('click', e => { if (e.target === layer || e.target.closest('[data-close]')) closeSettings(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && layer.classList.contains('open')) closeSettings(); });
 
@@ -541,11 +543,213 @@
     $('toolState').innerHTML = ff + ' · ' + yt + ' · ' + asr;
   }
 
+  /* ── 쓰기 · 말하기 튜터 ── */
+  const SIT_LABELS = { daily: '일상 대화', work: '업무·비즈니스', email: '이메일·메시지', travel: '여행·외출', presentation: '발표·설명' };
+  let tutorSit = 'daily';
+  let tutorItems = [];
+  let tutorCur = null;
+  let tutorFilter = 'all';
+  let tutorBusy = false;
+
+  function stopSpeech() {
+    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (_) { /* 무시 */ }
+  }
+  function speakEnglish(text, rate = 1) {
+    if (!('speechSynthesis' in window)) { toast('이 환경에서는 음성 읽기를 지원하지 않아요.'); return; }
+    const s = String(text || '').trim();
+    if (!s) return;
+    stopSpeech();
+    const u = new SpeechSynthesisUtterance(s);
+    u.lang = 'en-US';
+    u.rate = rate;
+    const voices = window.speechSynthesis.getVoices();
+    const enVoice = voices.find(v => /^en-US/i.test(v.lang)) || voices.find(v => /^en/i.test(v.lang));
+    if (enVoice) u.voice = enVoice;
+    window.speechSynthesis.speak(u);
+  }
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(String(text || ''));
+      toast('복사했어요.');
+    } catch (_) {
+      toast('복사에 실패했어요.');
+    }
+  }
+  async function showTutor() {
+    video.pause();
+    $('home').hidden = true; $('study').hidden = true; $('tutor').hidden = false;
+    tutorItems = await guard(() => window.api.listTutor()) || [];
+    if (!tutorCur && tutorItems.length) tutorCur = tutorItems[0];
+    renderTutorList();
+    renderTutorPanel();
+    $('tutorInput').focus();
+  }
+  function renderTutorList() {
+    const list = tutorItems.filter(it => tutorFilter === 'all' || it.star);
+    $('tutorHistCount').textContent = tutorItems.length ? '(' + tutorItems.length + ')' : '';
+    $('tutorList').innerHTML = list.length ? list.map(it => {
+      const r = it.result || {};
+      const active = tutorCur && tutorCur.id === it.id ? ' cur' : '';
+      return `<li class="sen tutor-hist-item${active}" data-tutor-open="${esc(it.id)}" tabindex="0">
+        <span>
+          <span class="tutor-hist-top"><span class="badge badge-blue">${esc(SIT_LABELS[it.situation] || it.situation)}</span></span>
+          <span class="en">${esc(it.text)}</span>
+          <span class="ko">${esc(r.corrected || '')}</span>
+        </span>
+        <button class="star${it.star ? ' on' : ''}" type="button" data-tutor-star="${esc(it.id)}" aria-label="별표" aria-pressed="${!!it.star}">⭐</button>
+        <button class="del" type="button" data-tutor-del="${esc(it.id)}" title="지우기" aria-label="지우기">✕</button>
+      </li>`;
+    }).join('') : `<li class="empty">${tutorItems.length ? '별표한 연습 기록이 없어요.' : '아직 연습 기록이 없어요. 위에서 문장을 적어 물어보세요.'}</li>`;
+  }
+  function renderTutorPanel() {
+    const panel = $('tutorPanel');
+    if (tutorBusy) {
+      panel.innerHTML = `<div class="waiting"><img src="vendor/park-11.png" alt=""><p>튜터가 문법과 다양한 원어민 표현을 정리하고 있어요…</p></div>`;
+      return;
+    }
+    if (!tutorCur || !tutorCur.result) {
+      panel.innerHTML = `<div class="waiting"><img src="vendor/park-11.png" alt=""><p>왼쪽에 하고 싶은 말을 영어로 적고<br><b>[튜터에게 물어보기]</b>를 눌러 보세요.</p></div>`;
+      return;
+    }
+    const it = tutorCur, r = it.result;
+    const when = it.createdAt ? new Date(it.createdAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const head = `<div class="head">
+      <span class="row-btns"><span class="badge badge-blue">${esc(SIT_LABELS[it.situation] || it.situation)}</span><span class="muted">${esc(when)}</span></span>
+      <span class="row-btns">
+        <button class="btn btn-secondary btn-sm" type="button" data-tts="${esc(r.corrected)}" data-rate="1">🔊 듣기</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-tts="${esc(r.corrected)}" data-rate="0.75">🐢 느리게</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-copy="${esc(r.corrected)}">복사</button>
+        <button class="btn btn-secondary btn-sm" type="button" data-tcur-star="1">${it.star ? '⭐ 별표 해제' : '☆ 별표'}</button>
+      </span>
+    </div>`;
+    const fixes = (r.corrections || []).length
+      ? `<div class="blk"><h3>문법 · 표현 교정 포인트</h3>${r.corrections.map(c => `<div class="clay-sunken tutor-fix">
+          <div class="diff"><span class="badge badge-yellow">${esc(c.type || '교정')}</span>${c.from ? `<del>${esc(c.from)}</del><span>→</span>` : ''}${c.to ? `<ins>${esc(c.to)}</ins>` : ''}</div>
+          ${c.explain ? `<p>${esc(c.explain)}</p>` : ''}
+        </div>`).join('')}</div>`
+      : `<div class="blk"><h3>문법 · 표현 교정 포인트</h3><div class="clay-sunken tip">✅ 문법적으로 아주 자연스러워요! 아래 다양한 표현으로 뉘앙스를 넓혀 보세요.</div></div>`;
+    const alts = (r.alternatives || []).length
+      ? `<div class="blk"><h3>실제로 다르게 표현하는 예시</h3>${r.alternatives.map(a => `<div class="clay-sunken tutor-alt">
+          <div class="tutor-alt-head">
+            <span class="badge badge-blue">${esc(a.style || '다른 표현')}</span>
+            <span class="row-btns">
+              <button class="btn btn-secondary btn-sm" type="button" data-tts="${esc(a.en)}" data-rate="1" aria-label="발음 듣기">🔊</button>
+              <button class="btn btn-secondary btn-sm" type="button" data-copy="${esc(a.en)}">복사</button>
+            </span>
+          </div>
+          <div class="en">${esc(a.en)}</div>
+          ${a.ko ? `<div class="ko">${esc(a.ko)}</div>` : ''}
+          ${a.note ? `<div class="note">💡 ${esc(a.note)}</div>` : ''}
+        </div>`).join('')}</div>`
+      : '';
+    const tip = r.speaking_tip ? `<div class="blk"><h3>말할 때 팁</h3><div class="clay-sunken tip">🎤 ${esc(r.speaking_tip)}</div></div>` : '';
+    panel.innerHTML = head +
+      (r.summary_ko ? `<p class="tutor-summary">${esc(r.summary_ko)}</p>` : '') +
+      `<p class="big-en">${esc(r.corrected || it.text)}</p>` +
+      (r.corrected_ko ? `<p class="big-ko">${esc(r.corrected_ko)}</p>` : '') +
+      `<div class="clay-sunken tutor-orig"><b>내가 쓴 문장${it.intent ? ' · 의도: ' + esc(it.intent) : ''}</b>${esc(it.text)}</div>` +
+      fixes + alts + tip;
+  }
+  async function askTutorNow() {
+    if (tutorBusy) return;
+    const text = $('tutorInput').value.trim();
+    const intent = $('tutorIntent').value.trim();
+    if (!text) { toast('하고 싶은 말을 영어로 먼저 적어 주세요.'); $('tutorInput').focus(); return; }
+    tutorBusy = true;
+    $('tutorAskBtn').disabled = true;
+    $('tutorAskBtn').textContent = '피드백 받는 중…';
+    renderTutorPanel();
+    try {
+      const saved = await guard(() => window.api.askTutor({ text, intent, situation: tutorSit }));
+      if (saved) {
+        tutorItems.unshift(saved);
+        tutorCur = saved;
+        toast('피드백이 도착했어요.');
+      }
+    } finally {
+      tutorBusy = false;
+      $('tutorAskBtn').disabled = false;
+      $('tutorAskBtn').textContent = '튜터에게 물어보기';
+      renderTutorList();
+      renderTutorPanel();
+    }
+  }
+  $('openTutorBtn').addEventListener('click', showTutor);
+  $('tutorBackBtn').addEventListener('click', showHome);
+  $('tutorAskBtn').addEventListener('click', askTutorNow);
+  $('tutorInput').addEventListener('input', () => {
+    $('tutorCount').textContent = `${$('tutorInput').value.length.toLocaleString()} / 2,000자 · Ctrl+Enter 전송`;
+  });
+  $('tutorInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askTutorNow(); }
+  });
+  document.querySelectorAll('[data-sit]').forEach(b => b.addEventListener('click', () => {
+    tutorSit = b.dataset.sit;
+    document.querySelectorAll('[data-sit]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+  document.querySelectorAll('[data-tfilter]').forEach(b => b.addEventListener('click', () => {
+    tutorFilter = b.dataset.tfilter;
+    document.querySelectorAll('[data-tfilter]').forEach(x => x.classList.toggle('active', x === b));
+    renderTutorList();
+  }));
+  $('tutorList').addEventListener('click', async e => {
+    const del = e.target.closest('[data-tutor-del]');
+    if (del) {
+      e.stopPropagation();
+      const id = del.dataset.tutorDel;
+      if (!confirm('이 연습 기록을 지울까요?')) return;
+      await guard(() => window.api.deleteTutor(id));
+      tutorItems = tutorItems.filter(x => x.id !== id);
+      if (tutorCur && tutorCur.id === id) tutorCur = tutorItems[0] || null;
+      renderTutorList(); renderTutorPanel();
+      return;
+    }
+    const st = e.target.closest('[data-tutor-star]');
+    if (st) {
+      e.stopPropagation();
+      const item = tutorItems.find(x => x.id === st.dataset.tutorStar);
+      if (!item) return;
+      const updated = await guard(() => window.api.starTutor(item.id, !item.star));
+      if (updated) { item.star = updated.star; renderTutorList(); if (tutorCur && tutorCur.id === item.id) renderTutorPanel(); }
+      return;
+    }
+    const li = e.target.closest('[data-tutor-open]');
+    if (li) {
+      tutorCur = tutorItems.find(x => x.id === li.dataset.tutorOpen) || null;
+      renderTutorList(); renderTutorPanel();
+    }
+  });
+  $('tutorList').addEventListener('keydown', e => {
+    const li = e.target.closest('[data-tutor-open]');
+    if (!li) return;
+    if (e.key === 'Enter' && e.target === li) {
+      e.preventDefault();
+      tutorCur = tutorItems.find(x => x.id === li.dataset.tutorOpen) || null;
+      renderTutorList(); renderTutorPanel();
+    }
+  });
+  $('tutorPanel').addEventListener('click', async e => {
+    const tts = e.target.closest('[data-tts]');
+    if (tts) { speakEnglish(tts.dataset.tts, +tts.dataset.rate || 1); return; }
+    const cp = e.target.closest('[data-copy]');
+    if (cp) { copyText(cp.dataset.copy); return; }
+    const st = e.target.closest('[data-tcur-star]');
+    if (st && tutorCur) {
+      const updated = await guard(() => window.api.starTutor(tutorCur.id, !tutorCur.star));
+      if (updated) {
+        tutorCur.star = updated.star;
+        const found = tutorItems.find(x => x.id === tutorCur.id);
+        if (found) found.star = updated.star;
+        renderTutorList(); renderTutorPanel();
+      }
+    }
+  });
+
   /* ── 업데이트 ── */
   let updateState = null;
   function renderUpdate(state) {
     updateState = state;
-    const badges = [$('updateBadge'), $('updateBadge2')];
+    const badges = [$('updateBadge'), $('updateBadge2'), $('updateBadge3')].filter(Boolean);
     const info = $('updateState');
     const checkBtn = $('checkUpdateBtn');
     const installBtn = $('installUpdateBtn');
@@ -598,7 +802,7 @@
     }
     openSettings();
   }
-  ['updateBadge', 'updateBadge2'].forEach(id => $(id).addEventListener('click', handleUpdateBadgeClick));
+  ['updateBadge', 'updateBadge2', 'updateBadge3'].forEach(id => $(id).addEventListener('click', handleUpdateBadgeClick));
   $('checkUpdateBtn').addEventListener('click', async () => {
     const next = await guard(() => window.api.checkUpdate());
     if (next) {
