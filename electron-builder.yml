@@ -1,0 +1,38 @@
+appId: kr.parkjuim.english-video-tutor
+productName: 영상 영어 공부
+asar: true
+# 파이썬이 읽어야 하는 받아쓰기 스크립트는 asar 밖에 둔다
+asarUnpack:
+  - scripts/**
+directories:
+  output: dist
+files:
+  - main.js
+  - preload.js
+  - renderer/**/*
+  - src/**/*
+  - scripts/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  signExecutable: false
+nsis:
+  artifactName: EnglishVideoTutor-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: 영상 영어 공부
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - ko_KR
+    - en_US
+publish:
+  provider: generic
+  url: https://github.com/kijung4290/english-video-tutor/releases/latest/download/
+  publishAutoUpdate: true

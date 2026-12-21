@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' file:; font-src 'self'; connect-src 'none'">
+<title>영상 영어 공부</title>
+<link rel="stylesheet" href="vendor/clay.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="pj">
+<!-- 홈: 영상 넣기 + 지난 공부 -->
+<main id="home" class="home">
+  <header class="topbar">
+    <div class="brand"><img src="vendor/park-2.svg" alt="" class="brand-park"><div><h1>영상 영어 공부</h1><p>영상을 넣으면 한 문장씩 해석·단어·문법을 풀어 드려요</p></div></div>
+    <div class="row-btns"><button class="btn btn-weak btn-sm update-pill" id="updateBadge" type="button" hidden></button><button class="btn btn-secondary icon" id="themeBtn" type="button" title="밤 모드" aria-pressed="false">☾</button><button class="btn btn-secondary" id="settingsBtn" type="button">⚙ 설정</button></div>
+  </header>
+
+  <section class="clay-surface drop" id="drop" tabindex="0" aria-label="영상 넣기">
+    <img src="vendor/park-11.png" alt="" class="drop-park">
+    <div>
+      <h2>공부할 영상을 끌어다 놓으세요</h2>
+      <p class="muted">mp4 · mkv · mov · webm · mp3 · m4a — 받아쓰기 → 문장 나누기 → 전체 개요 → 문장별 풀이 순서로 진행해요.</p>
+      <div class="row-btns">
+        <button class="btn btn-primary btn-lg" id="pickBtn" type="button">＋ 영상 고르기</button>
+        <label class="check-label"><input type="checkbox" class="clay-check" id="withSub"> 자막 파일(.srt·.vtt)도 함께 쓰기 <span class="muted">— 받아쓰기를 건너뛰어요</span></label>
+      </div>
+      <p class="engine-line" id="engineLine"></p>
+    </div>
+  </section>
+
+  <section>
+    <h2 class="sec">지난 공부 <small id="projCount"></small></h2>
+    <div class="proj-grid" id="projects"></div>
+  </section>
+</main>
+
+<!-- 공부 화면 -->
+<main id="study" class="study" hidden>
+  <header class="study-bar">
+    <button class="btn btn-secondary btn-sm" id="backBtn" type="button">← 목록</button>
+    <div class="study-title"><strong id="pTitle"></strong><span class="muted" id="pFile"></span></div>
+    <div class="run-box" id="runBox">
+      <span class="run-text" id="runText"></span>
+      <div class="clay-sunken progress-track run-track"><div class="progress-fill" id="runFill" style="width:0%"></div></div>
+      <button class="btn btn-weak btn-sm" id="runBtn" type="button"></button>
+    </div>
+    <div class="row-btns">
+      <button class="btn btn-weak btn-sm update-pill" id="updateBadge2" type="button" hidden></button>
+      <button class="btn btn-secondary btn-sm" id="exportBtn" type="button" aria-haspopup="menu" aria-expanded="false">내보내기 ▾</button>
+      <button class="btn btn-secondary btn-sm icon" id="themeBtn2" type="button" title="밤 모드" aria-label="밤 모드" aria-pressed="false">☾</button>
+      <button class="btn btn-secondary btn-sm icon" id="settingsBtn2" type="button" title="설정" aria-label="설정">⚙</button>
+    </div>
+    <div class="clay-surface menu" id="exportMenu" role="menu" hidden>
+      <button type="button" role="menuitem" data-export="md">공부 노트 (Markdown)</button>
+      <button type="button" role="menuitem" data-export="csv">단어장 (CSV · 엑셀·Anki)</button>
+      <button type="button" role="menuitem" data-export="md" data-stars="1">별표 문장만 공부 노트</button>
+      <button type="button" role="menuitem" data-export="csv" data-stars="1">별표 문장만 단어장</button>
+    </div>
+  </header>
+
+  <div class="study-grid">
+    <section class="left">
+      <div class="clay-surface player">
+        <video id="video" preload="metadata"></video>
+        <div class="missing" id="missing" hidden><p>영상 파일을 찾지 못했어요.</p><button class="btn btn-weak btn-sm" id="relinkBtn" type="button">영상 다시 연결</button></div>
+        <div class="subtitle" id="overlay" aria-live="off"></div>
+      </div>
+      <div class="controls">
+        <button class="btn btn-secondary btn-sm" id="prevBtn" type="button" title="이전 문장 (←)" aria-label="이전 문장">⏮</button>
+        <button class="btn btn-primary btn-sm play" id="playBtn" type="button" title="재생·멈춤 (Space)" aria-label="재생">▶</button>
+        <button class="btn btn-secondary btn-sm" id="nextBtn" type="button" title="다음 문장 (→)" aria-label="다음 문장">⏭</button>
+        <button class="chip" id="loopBtn" type="button" aria-pressed="false" title="이 문장 반복 (R)">⟲ 반복</button>
+        <button class="chip" id="stopBtn" type="button" aria-pressed="false" title="문장마다 멈춤">⏸ 문장마다 멈춤</button>
+        <button class="chip" id="dictBtn" type="button" aria-pressed="false" title="받아쓰기 연습 (D)">🙈 자막 가리기</button>
+        <div class="clay-sunken segmented speed" role="group" aria-label="속도">
+          <button class="seg-btn" type="button" data-rate="0.75">0.75</button><button class="seg-btn active" type="button" data-rate="1">1×</button><button class="seg-btn" type="button" data-rate="1.25">1.25</button>
+        </div>
+      </div>
+      <details class="clay-surface overview" id="overviewBox" open><summary><span>영상 한눈에 보기</span><span class="badge badge-yellow ov-level" id="ovLevel" hidden></span></summary><div id="overview"></div></details>
+      <div class="clay-surface list-box">
+        <div class="list-head"><strong>문장 <span id="sCount"></span></strong>
+          <div class="clay-sunken segmented filt" role="group" aria-label="보기"><button class="seg-btn active" type="button" data-filter="all">전체</button><button class="seg-btn" type="button" data-filter="star">⭐ 별표</button></div></div>
+        <ol class="sentences" id="sentences"></ol>
+      </div>
+    </section>
+
+    <section class="right clay-surface" id="panel" aria-live="polite"></section>
+  </div>
+</main>
+
+<!-- 설정 -->
+<div class="modal-backdrop" id="settingsLayer" inert>
+  <div class="clay-surface bottom-sheet settings" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="sheet-handle"></div>
+    <h2 id="setTitle">설정</h2>
+
+    <h3>해석에 쓸 AI</h3>
+    <div class="grid-2">
+      <div class="input-group"><label for="llmProvider">회사</label><select class="clay-input" id="llmProvider"></select></div>
+      <div class="input-group"><label for="llmModel">모델</label>
+        <div class="inline"><input class="clay-input" id="llmModel" list="modelList" placeholder="모델 목록 불러오기를 눌러 고르세요" autocomplete="off"><button class="btn btn-weak btn-sm" id="loadModels" type="button">목록</button></div>
+        <datalist id="modelList"></datalist></div>
+    </div>
+    <div class="input-group" id="keyGroup"><label for="llmKey">API 키 <span class="muted" id="keyState"></span></label>
+      <div class="inline"><input class="clay-input" id="llmKey" type="password" autocomplete="off" placeholder="키를 붙여 넣고 저장"><button class="btn btn-weak btn-sm" id="saveKey" type="button">저장</button><button class="btn btn-secondary btn-sm" id="keyLink" type="button">키 발급 ↗</button></div></div>
+    <div class="input-group" id="baseGroup" hidden><label for="llmBase">주소</label><input class="clay-input" id="llmBase" autocomplete="off"></div>
+    <div class="row-btns"><button class="btn btn-secondary btn-sm" id="testLlm" type="button">연결 시험</button><span class="muted" id="testResult"></span></div>
+
+    <h3>받아쓰기</h3>
+    <div class="clay-sunken segmented" role="group" aria-label="받아쓰기 방식" id="asrEngine">
+      <button class="seg-btn" type="button" data-engine="local">이 PC Whisper (무료·오프라인)</button><button class="seg-btn" type="button" data-engine="api">받아쓰기 API</button>
+    </div>
+    <div id="asrLocal" class="grid-2">
+      <div class="input-group"><label for="asrModel">Whisper 모델</label><select class="clay-input" id="asrModel">
+        <option value="base">base — 빠름, 정확도 보통</option><option value="small">small — 추천</option><option value="medium">medium — 정확, 느림</option><option value="large-v3">large-v3 — 가장 정확, 아주 느림</option></select></div>
+      <div class="input-group"><label for="asrPython">파이썬 명령</label><input class="clay-input" id="asrPython" placeholder="py -3"></div>
+    </div>
+    <div id="asrApi" hidden>
+      <div class="grid-2">
+        <div class="input-group"><label for="asrApiProvider">회사</label><select class="clay-input" id="asrApiProvider"><option value="openai">OpenAI</option><option value="groq">Groq (빠르고 쌈)</option><option value="custom">OpenAI 호환 주소</option></select></div>
+        <div class="input-group"><label for="asrApiModel">모델</label><input class="clay-input" id="asrApiModel" placeholder="whisper-1 / whisper-large-v3"></div>
+      </div>
+      <div class="input-group" id="asrKeyGroup"><label for="asrKey">받아쓰기 API 키 <span class="muted" id="asrKeyState"></span></label>
+        <div class="inline"><input class="clay-input" id="asrKey" type="password" autocomplete="off" placeholder="키를 붙여 넣고 저장 (해석 AI와 같은 회사면 같은 키)"><button class="btn btn-weak btn-sm" id="saveAsrKey" type="button">저장</button></div></div>
+    </div>
+    <p class="muted small" id="toolState"></p>
+
+    <h3>공부 설정</h3>
+    <div class="grid-2">
+      <div class="input-group"><label for="level">내 영어 수준</label><select class="clay-input" id="level"></select></div>
+      <div class="input-group"><label for="batch">한 번에 보낼 문장 수</label><select class="clay-input" id="batch"><option>3</option><option>4</option><option selected>6</option><option>8</option><option>10</option></select></div>
+    </div>
+    <div class="input-group"><label for="ffmpeg">ffmpeg.exe 위치 (비워 두면 자동으로 찾아요)</label><input class="clay-input" id="ffmpeg" autocomplete="off"></div>
+
+    <h3>업데이트</h3>
+    <div class="row-btns update-row">
+      <span class="muted small" id="updateState">버전 확인 중…</span>
+      <button class="btn btn-secondary btn-sm" id="checkUpdateBtn" type="button">업데이트 확인</button>
+      <button class="btn btn-primary btn-sm" id="installUpdateBtn" type="button" hidden>재시작하여 설치</button>
+    </div>
+
+    <div class="row-btns end"><button class="btn btn-primary" type="button" data-close>닫기</button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="text.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

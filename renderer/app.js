@@ -1,0 +1,578 @@
+'use strict';
+// 영상 영어 공부 — 화면 동작
+(function () {
+  const $ = id => document.getElementById(id);
+  const { esc, markWords } = window.EVT_TEXT; // renderer/text.js
+  const fmt = sec => { sec = Math.max(0, sec || 0); const m = Math.floor(sec / 60), s = Math.floor(sec % 60); return m + ':' + String(s).padStart(2, '0'); };
+
+  let cfg = null;          // 설정 + 키 여부 + 회사 목록
+  let project = null;      // 지금 공부 중인 묶음
+  let cur = -1;            // 지금 문장 번호
+  let filter = 'all';
+  let loop = false, stopEach = false, dict = false, revealed = false;
+  let heldEnd = false;     // "문장마다 멈춤"으로 문장 끝에서 멈춰 있는 상태 (▶를 누르면 다음 문장으로)
+  let runState = null;     // 진행 상황
+  const video = $('video');
+
+  /* ── 공통 ── */
+  let toastTimer;
+  function toast(msg) { const el = $('toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800); }
+  async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message); return undefined; } }
+  function pref(k, v) { try { if (v === undefined) return localStorage.getItem(k) === '1'; localStorage.setItem(k, v ? '1' : '0'); } catch (_) { return false; } }
+  function applyTheme() {
+    const n = pref('evt-night');
+    document.body.classList.toggle('night-mode', n);
+    const label = n ? '낮 모드' : '밤 모드';
+    ['themeBtn', 'themeBtn2'].forEach(id => {
+      const b = $(id);
+      b.textContent = n ? '☀' : '☾';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', String(n));
+    });
+  }
+  ['themeBtn', 'themeBtn2'].forEach(id => $(id).addEventListener('click', () => { pref('evt-night', !pref('evt-night')); applyTheme(); }));
+
+  /* ── 홈 ── */
+  async function showHome() {
+    project = null; video.pause(); video.removeAttribute('src'); video.load();
+    $('study').hidden = true; $('home').hidden = false;
+    await renderProjects();
+    renderEngineLine();
+  }
+  const STATUS = { new: '준비 중', transcribing: '받아쓰는 중', analyzing: '푸는 중', ready: '완료', partial: '멈춤', error: '오류' };
+  async function renderProjects() {
+    const list = await guard(() => window.api.listProjects()) || [];
+    $('projCount').textContent = list.length ? list.length + '개' : '';
+    $('projects').innerHTML = list.length ? list.map(p => {
+      const pct = p.total ? Math.round(p.done / p.total * 100) : 0;
+      const st = p.running ? (p.status === 'transcribing' ? '받아쓰는 중' : '푸는 중') : STATUS[p.status] || p.status;
+      return `<div class="clay-surface proj" role="button" tabindex="0" data-open="${esc(p.id)}">
+        <button class="del" type="button" data-del="${esc(p.id)}" title="목록에서 지우기" aria-label="지우기">✕</button>
+        <strong>${esc(p.title)}</strong><span class="file">🎬 ${esc(p.file)}${p.exists ? '' : ' · 파일 없음'}</span>
+        <span class="meta"><span class="badge ${p.status === 'ready' ? 'badge-green' : p.status === 'error' ? 'badge-red' : 'badge-blue'}">${esc(st)}</span>
+          ${p.level ? `<span class="badge badge-yellow">${esc(p.level)}</span>` : ''}<span>${p.done} / ${p.total} 문장</span>${p.stars ? `<span>⭐ ${p.stars}</span>` : ''}</span>
+        <div class="clay-sunken progress-track"><div class="progress-fill" style="width:${pct}%"></div></div></div>`;
+    }).join('') : `<div class="empty"><img src="vendor/park-7.png" alt=""><p>아직 공부한 영상이 없어요. 위에 영상을 넣어 시작해 보세요.</p></div>`;
+  }
+  // 진행 소식은 1초에 여러 번 오므로 홈 목록은 모아서 한 번만 다시 그린다
+  let projTimer = 0;
+  function renderProjectsSoon() {
+    if (projTimer) return;
+    projTimer = setTimeout(() => { projTimer = 0; if (!$('home').hidden) renderProjects(); }, 800);
+  }
+  function renderEngineLine() {
+    if (!cfg) return;
+    const s = cfg.settings, p = cfg.providers[s.llm.provider] || { label: s.llm.provider, needsKey: true };
+    const asr = s.asr.engine === 'api' ? '받아쓰기 API (' + s.asr.apiProvider + ' · ' + (s.asr.apiModel || '') + ')' : '이 PC Whisper ' + s.asr.localModel;
+    const ready = s.llm.model && (!p.needsKey || cfg.keys[s.llm.provider]);
+    $('engineLine').innerHTML = `받아쓰기 <b>${esc(asr)}</b> · 해석 <b>${esc(p.label)}${s.llm.model ? ' · ' + esc(s.llm.model) : ''}</b> · 수준 <b>${esc((cfg.levels[s.level] || '').split(' ')[0])}</b>` +
+      (ready ? '' : ` — <span class="bad">설정에서 해석 AI의 키와 모델을 먼저 정해 주세요</span>`);
+  }
+  $('projects').addEventListener('click', async e => {
+    const del = e.target.closest('[data-del]');
+    if (del) {
+      e.stopPropagation();
+      if (!confirm('이 공부 기록을 지울까요? 영상 파일은 지우지 않아요.')) return;
+      await guard(() => window.api.deleteProject(del.dataset.del)); return renderProjects();
+    }
+    const card = e.target.closest('[data-open]');
+    if (card) openProject(card.dataset.open);
+  });
+  $('projects').addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.open) { e.preventDefault(); openProject(e.target.dataset.open); }
+  });
+
+  async function startWith(videoPath) {
+    if (!videoPath) return;
+    let subtitlePath = '';
+    if ($('withSub').checked) { subtitlePath = await guard(() => window.api.pickSubtitle()); if (!subtitlePath) return; }
+    const r = await guard(() => window.api.createProject({ videoPath, subtitlePath }));
+    if (r) openProject(r.id);
+  }
+  $('pickBtn').addEventListener('click', async () => startWith(await guard(() => window.api.pickVideo())));
+  const drop = $('drop');
+  drop.addEventListener('keydown', e => {
+    if (e.target === drop && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); $('pickBtn').click(); }
+  });
+  ['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, () => drop.classList.remove('over')));
+  drop.addEventListener('drop', e => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) startWith(window.api.pathForFile(f)); });
+  document.addEventListener('dragover', e => e.preventDefault());
+  document.addEventListener('drop', e => e.preventDefault());
+
+  /* ── 공부 화면 ── */
+  async function openProject(id) {
+    const p = await guard(() => window.api.getProject(id));
+    if (!p) return;
+    project = p; revealed = false;
+    $('home').hidden = true; $('study').hidden = false;
+    $('pTitle').textContent = (p.overview && p.overview.title_ko) || p.title;
+    $('pFile').textContent = p.videoPath;
+    $('missing').hidden = !!p.videoUrl; video.hidden = !p.videoUrl;
+    if (p.videoUrl && video.getAttribute('src') !== p.videoUrl) video.src = p.videoUrl;
+    const last = p.sentences.findIndex(s => s.id === p.lastSentence);
+    cur = last >= 0 ? last : (p.sentences.length ? 0 : -1);
+    runState = p.running ? { stage: p.status === 'transcribing' ? 'transcribe' : 'analyze', pct: 0, message: '진행 중이에요' } : null;
+    $('overviewBox').open = window.innerHeight > 800;
+    renderAll();
+    if (cur >= 0) video.addEventListener('loadedmetadata', () => { if (project && project.sentences[cur]) video.currentTime = project.sentences[cur].start; }, { once: true });
+  }
+  async function reload() {
+    if (!project) return;
+    const p = await guard(() => window.api.getProject(project.id));
+    if (!p) return;
+    const keepUrl = project.videoUrl;
+    project = p;
+    if (p.videoUrl !== keepUrl && p.videoUrl) { video.src = p.videoUrl; $('missing').hidden = true; video.hidden = false; }
+    $('pTitle').textContent = (p.overview && p.overview.title_ko) || p.title;
+    if (cur < 0 && p.sentences.length) cur = 0;
+    renderAll();
+  }
+  function renderAll() { renderRun(); renderOverview(); renderList(); renderPanel(); }
+
+  function renderRun() {
+    const p = project;
+    const done = p.sentences.filter(s => s.analysis).length, total = p.sentences.length;
+    let text, pct, btn;
+    if (p.running || (runState && ['audio', 'transcribe', 'overview', 'analyze'].includes(runState.stage))) {
+      text = runState ? runState.message : '진행 중이에요';
+      pct = runState && runState.stage === 'analyze' ? done / Math.max(1, total) : runState ? runState.pct : 0;
+      btn = '멈추기';
+    } else if (total && done === total) { text = '모든 문장을 풀었어요 ✓'; pct = 1; btn = ''; }
+    else { text = p.error ? '⚠ ' + p.error : total ? done + ' / ' + total + ' 문장 풀었어요' : '아직 시작 전이에요'; pct = total ? done / total : 0; btn = total ? '이어서 풀기' : '다시 시작'; }
+    $('runText').textContent = text; $('runText').title = text;
+    $('runText').classList.toggle('err', !!(p.error && !p.running));
+    $('runFill').style.width = Math.round(pct * 100) + '%';
+    $('runBtn').textContent = btn; $('runBtn').hidden = !btn;
+  }
+  $('runBtn').addEventListener('click', async () => {
+    if (!project) return;
+    if ($('runBtn').textContent === '멈추기') { await guard(() => window.api.cancel(project.id)); return; }
+    runState = { stage: 'analyze', pct: 0, message: '다시 시작하는 중이에요' }; project.running = true; project.error = ''; renderRun();
+    await guard(() => window.api.start(project.id));
+  });
+
+  function renderOverview() {
+    const o = project.overview;
+    $('overviewBox').hidden = !o;
+    $('ovLevel').hidden = !(o && o.level);
+    if (o && o.level) $('ovLevel').textContent = o.level;
+    if (!o) return;
+    $('overview').innerHTML = `<div class="ov">
+      <div><span class="badge badge-yellow">${esc(o.level || '?')}</span> <span class="muted">${esc(o.level_reason || '')}</span></div>
+      <p>${esc(o.summary_ko)}</p>
+      ${o.speakers ? `<p class="muted small">🎙 ${esc(o.speakers)}</p>` : ''}
+      ${(o.keywords || []).length ? `<div class="kw">${o.keywords.map(k => `<span class="badge badge-blue" title="${esc(k.meaning + (k.why ? ' — ' + k.why : ''))}">${esc(k.word)} · ${esc(k.meaning)}</span>`).join('')}</div>` : ''}
+      ${(o.study_tips || []).length ? `<p class="muted small">💡 ${o.study_tips.map(esc).join(' · ')}</p>` : ''}</div>`;
+  }
+
+  /** scroll: 지금 문장이 보이게 목록을 움직일지 (해석이 도착해 다시 그릴 때는 움직이지 않는다) */
+  function renderList({ scroll = true } = {}) {
+    const list = project.sentences;
+    const box = $('sentences'), keepTop = box.scrollTop;
+    $('sCount').textContent = list.length ? '(' + list.length + ')' : '';
+    const items = list.map((s, i) => ({ s, i })).filter(x => filter === 'all' || x.s.star);
+    $('sentences').innerHTML = items.length ? items.map(({ s, i }) => `<li class="sen${i === cur ? ' cur' : ''}" data-i="${i}" tabindex="0">
+      <span class="t">${fmt(s.start)}</span>
+      <span><span class="en">${esc(s.text)}</span><span class="ko${s.analysis ? '' : ' wait'}">${s.analysis ? esc(s.analysis.translation) : '풀이를 기다리는 중…'}</span></span>
+      <button class="star${s.star ? ' on' : ''}" type="button" data-star="${i}" aria-label="별표" aria-pressed="${!!s.star}">⭐</button></li>`).join('')
+      : `<li class="empty">${list.length ? '별표한 문장이 없어요.' : project.status === 'error' ? '받아쓰기에 실패했어요. 위의 오류를 확인해 주세요.' : '받아쓰기가 끝나면 문장이 여기에 나와요.'}</li>`;
+    if (scroll) scrollCur(); else box.scrollTop = keepTop;
+  }
+  function scrollCur() {
+    const el = $('sentences').querySelector('.sen.cur');
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }
+  function setCur(i, { seek = true, play = false } = {}) {
+    if (!project || i < 0 || i >= project.sentences.length) return;
+    const changed = i !== cur;
+    cur = i; revealed = false; heldEnd = false;
+    $('sentences').querySelectorAll('.sen').forEach(li => li.classList.toggle('cur', +li.dataset.i === i));
+    scrollCur();
+    renderPanel();
+    const s = project.sentences[i];
+    if (seek && video.src) { video.currentTime = s.start; if (play) video.play().catch(() => {}); }
+    if (changed) saveLastSoon(s.id);
+  }
+  // 재생하면서 문장이 바뀔 때마다 저장하지 않고, 1.5초 동안 그대로면 한 번 저장한다
+  let lastTimer;
+  function saveLastSoon(sid) {
+    clearTimeout(lastTimer);
+    const id = project.id;
+    lastTimer = setTimeout(() => window.api.markProject(id, { lastSentence: sid }).catch(() => {}), 1500);
+  }
+  $('sentences').addEventListener('click', async e => {
+    const st = e.target.closest('[data-star]');
+    if (st) {
+      const s = project.sentences[+st.dataset.star]; s.star = !s.star;
+      await guard(() => window.api.markProject(project.id, { star: { id: s.id, on: s.star } }));
+      renderList(); if (+st.dataset.star === cur) renderPanel();
+      return;
+    }
+    const li = e.target.closest('[data-i]');
+    if (li) setCur(+li.dataset.i, { play: true });
+  });
+  $('sentences').addEventListener('keydown', e => {
+    const li = e.target.closest('.sen');
+    if (!li) return;
+    if (e.key === 'Enter' && e.target === li) { e.preventDefault(); setCur(+li.dataset.i, { play: true }); }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); li.nextElementSibling?.focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); li.previousElementSibling?.focus(); }
+  });
+  document.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+    filter = b.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach(x => x.classList.toggle('active', x === b));
+    renderList();
+  }));
+
+  function renderPanel() {
+    const panel = $('panel');
+    if (!project || cur < 0) {
+      panel.innerHTML = `<div class="waiting"><img src="vendor/park-11.png" alt=""><p>${project && project.running ? '받아쓰는 중이에요. 문장이 나오면 여기서 한 문장씩 풀어 드려요.' : '문장을 고르면 해석·단어·문법이 여기에 나와요.'}</p></div>`;
+      return;
+    }
+    const s = project.sentences[cur], a = s.analysis;
+    const head = `<div class="head"><span class="muted">${cur + 1} / ${project.sentences.length} · ${fmt(s.start)}–${fmt(s.end)}</span>
+      <span class="row-btns"><button class="btn btn-secondary btn-sm" type="button" data-act="hear">🔊 듣기</button>
+      <button class="btn btn-secondary btn-sm" type="button" data-act="star">${s.star ? '⭐ 별표 해제' : '☆ 별표'}</button>
+      ${a ? '<button class="btn btn-weak btn-sm" type="button" data-act="redo">다시 풀기</button>' : ''}</span></div>`;
+    const hidden = dict && !revealed;
+    if (!a) {
+      panel.innerHTML = head + `<p class="big-en">${hidden ? '🙈 들리는 대로 받아 적어 보세요' : esc(s.text)}</p>` +
+        `<div class="waiting"><img src="vendor/park-7.png" alt=""><p>${project.running ? '이 문장은 곧 풀려요. 고른 문장 근처부터 먼저 풀어요.' : '아직 풀지 않은 문장이에요. 위의 [이어서 풀기]를 누르거나 이 문장만 풀어 보세요.'}</p>
+        ${project.running ? '' : '<button class="btn btn-primary" type="button" data-act="redo">이 문장 풀기</button>'}</div>`;
+      return;
+    }
+    const sec = (title, body) => body ? `<div class="blk"><h3>${title}</h3>${body}</div>` : '';
+    panel.innerHTML = head +
+      (hidden ? `<p class="big-en">🙈 들리는 대로 받아 적어 보세요</p><div class="reveal"><button class="btn btn-primary" type="button" data-act="reveal">정답 보기</button></div>`
+        : `<p class="big-en">${markWords(s.text, a.words)}</p><p class="big-ko">${esc(a.translation)}</p>`) +
+      (hidden ? '' :
+        sec('끊어 읽기', a.chunks.length ? `<div class="chunks">${a.chunks.map(c => `<div class="clay-sunken chunk"><b>${esc(c.en)}</b><span>${esc(c.ko)}</span></div>`).join('')}</div>` : '') +
+        sec('단어', a.words.length ? `<div class="words">${a.words.map(w => `<div class="clay-sunken word"><div class="w"><b>${esc(w.word)}</b><span>${esc([w.lemma && w.lemma !== w.word ? w.lemma : '', w.pos].filter(Boolean).join(' · '))}</span></div><div class="m">${esc(w.meaning)}${w.note ? `<small>${esc(w.note)}</small>` : ''}</div></div>`).join('')}</div>` : '') +
+        sec('문법', a.grammar.map(g => `<div class="clay-sunken gram"><b>${esc(g.point)}</b> ${g.part ? `<code>${esc(g.part)}</code>` : ''}<p>${esc(g.explain)}</p></div>`).join('')) +
+        sec('표현', a.expressions.map(e => `<div class="exp"><b>${esc(e.phrase)}</b>${esc(e.meaning)}</div>`).join('')) +
+        sec('들을 때 주의', a.pronunciation ? `<div class="clay-sunken tip">🎧 ${esc(a.pronunciation)}</div>` : '') +
+        sec('받아쓰기 메모', a.note ? `<div class="clay-sunken tip">✏️ ${esc(a.note)}</div>` : ''));
+  }
+  $('panel').addEventListener('click', async e => {
+    const b = e.target.closest('[data-act]');
+    if (!b || !project) return;
+    const s = project.sentences[cur];
+    if (b.dataset.act === 'hear') { heldEnd = false; video.currentTime = s.start; video.play().catch(() => {}); }
+    if (b.dataset.act === 'reveal') { revealed = true; renderPanel(); }
+    if (b.dataset.act === 'star') { s.star = !s.star; await guard(() => window.api.markProject(project.id, { star: { id: s.id, on: s.star } })); renderList(); renderPanel(); }
+    if (b.dataset.act === 'redo') {
+      b.disabled = true; b.textContent = '푸는 중…';
+      const a = await guard(() => window.api.reanalyze(project.id, s.id));
+      if (a) { s.analysis = a; renderList(); renderPanel(); toast('다시 풀었어요.'); } else { b.disabled = false; b.textContent = '다시 풀기'; }
+    }
+  });
+
+  /* ── 영상 조작 ── */
+  const playBtn = $('playBtn');
+  let raf = 0;
+  // 재생 중에는 화면 그릴 때마다(약 60번/초) 위치를 확인한다. timeupdate(약 4번/초)만 쓰면 문장 끝에서
+  // 0.25초쯤 늦게 멈춰 다음 문장 첫 단어가 새어 나온다.
+  function follow() { tick(); if (!video.paused && !video.ended) raf = requestAnimationFrame(follow); }
+  video.addEventListener('play', () => { playBtn.textContent = '⏸'; playBtn.setAttribute('aria-label', '일시정지'); cancelAnimationFrame(raf); raf = requestAnimationFrame(follow); });
+  video.addEventListener('pause', () => { playBtn.textContent = '▶'; playBtn.setAttribute('aria-label', '재생'); cancelAnimationFrame(raf); });
+  video.addEventListener('error', () => { if (project && project.videoUrl) toast('이 영상은 앱에서 재생할 수 없는 형식이에요. 풀이는 그대로 볼 수 있어요.'); });
+  playBtn.addEventListener('click', () => {
+    if (!video.src) return;
+    if (!video.paused) { video.pause(); return; }
+    // 문장 끝에서 멈춰 있었다면 다음 문장부터 이어서 재생한다
+    if (heldEnd && project && cur < project.sentences.length - 1) { setCur(cur + 1, { play: true }); return; }
+    heldEnd = false;
+    video.play().catch(() => {});
+  });
+  $('prevBtn').addEventListener('click', () => setCur(cur - 1, { play: true }));
+  $('nextBtn').addEventListener('click', () => setCur(cur + 1, { play: true }));
+  function toggle(btn, val) { btn.setAttribute('aria-pressed', String(val)); return val; }
+  $('loopBtn').addEventListener('click', () => { loop = toggle($('loopBtn'), !loop); });
+  $('stopBtn').addEventListener('click', () => { stopEach = toggle($('stopBtn'), !stopEach); });
+  $('dictBtn').addEventListener('click', () => { dict = toggle($('dictBtn'), !dict); revealed = false; document.body.classList.toggle('dict', dict); renderPanel(); });
+  document.querySelectorAll('[data-rate]').forEach(b => b.addEventListener('click', () => {
+    video.playbackRate = +b.dataset.rate;
+    document.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  // 재생 위치에 맞춰 지금 문장을 따라가고, 반복·문장마다 멈춤을 처리한다
+  function tick() {
+    if (!project || !project.sentences.length) return;
+    const t = video.currentTime, list = project.sentences, s = list[cur];
+    if (s && !video.paused && t >= s.end - 0.05) {
+      if (loop) { video.currentTime = s.start; return; }
+      if (stopEach && t < s.end + 0.4) { video.pause(); video.currentTime = Math.min(s.end, video.duration || s.end); heldEnd = true; return; }
+    }
+    if (heldEnd) return; // 멈춘 문장을 그대로 보여 준다
+    const i = list.findIndex((x, k) => t >= x.start - 0.05 && (k === list.length - 1 || t < list[k + 1].start - 0.05));
+    if (i >= 0 && i !== cur && !(loop && s)) setCur(i, { seek: false });
+    const now = list[i >= 0 ? i : cur];
+    const text = now && t >= now.start - 0.1 && t <= now.end + 0.3 ? now.text : '';
+    if ($('overlay').textContent !== text) $('overlay').textContent = text;
+  }
+  video.addEventListener('timeupdate', tick);
+  video.addEventListener('seeked', tick);
+  // 단축키는 e.code(자판 위치)로 본다. 한글 입력 상태에서는 e.key가 'ㄱ'·'ㅇ'·'ㄴ'으로 들어와서다.
+  let kbNav = false;
+  document.addEventListener('keydown', e => { if (e.key === 'Tab') kbNav = true; }, true);
+  document.addEventListener('pointerdown', () => { kbNav = false; }, true);
+  function closeExportMenu(restoreFocus = false) {
+    if ($('exportMenu').hidden) return;
+    $('exportMenu').hidden = true;
+    $('exportBtn').setAttribute('aria-expanded', 'false');
+    if (restoreFocus) $('exportBtn').focus();
+  }
+  document.addEventListener('keydown', e => {
+    if ($('study').hidden || e.target.closest('input,select,textarea') || document.querySelector('.modal-backdrop.open')) return;
+    if (!$('exportMenu').hidden) {
+      if (e.key === 'Escape') { e.preventDefault(); closeExportMenu(true); }
+      return;
+    }
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.code === 'Space') {
+      if (e.repeat) return;
+      // 키보드(Tab)로 버튼에 이동했거나 요약/메뉴/링크에 포커스가 있으면 그 요소의 기본 동작을 지킨다
+      if (e.target.closest('summary, a, [role=menuitem]') || (kbNav && e.target.closest('button'))) return;
+      e.preventDefault(); playBtn.click();
+    }
+    else if (e.code === 'ArrowRight') { e.preventDefault(); $('nextBtn').click(); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); $('prevBtn').click(); }
+    else if (e.code === 'KeyR' && !e.repeat) $('loopBtn').click();
+    else if (e.code === 'KeyD' && !e.repeat) $('dictBtn').click();
+    else if (e.code === 'KeyS' && !e.repeat && cur >= 0) $('panel').querySelector('[data-act=star]')?.click();
+  });
+  $('relinkBtn').addEventListener('click', async () => {
+    const f = await guard(() => window.api.pickVideo());
+    if (!f) return;
+    if (await guard(() => window.api.markProject(project.id, { relink: f }))) reload();
+  });
+  $('backBtn').addEventListener('click', showHome);
+  $('exportBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    const open = $('exportMenu').hidden;
+    $('exportMenu').hidden = !open;
+    $('exportBtn').setAttribute('aria-expanded', String(open));
+    if (open) $('exportMenu').querySelector('button')?.focus();
+  });
+  document.addEventListener('click', () => closeExportMenu(false));
+  $('exportMenu').addEventListener('click', async e => {
+    const b = e.target.closest('[data-export]');
+    if (!b) return;
+    closeExportMenu(false);
+    const out = await guard(() => window.api.exportStudy(project.id, b.dataset.export, !!b.dataset.stars));
+    if (out) toast('저장했어요: ' + out.split(/[\\/]/).pop());
+  });
+
+  /* ── 진행 소식 ── */
+  window.api.onEvent(msg => {
+    if (msg.type === 'progress') {
+      if (project && msg.id === project.id) {
+        runState = msg;
+        if (['done', 'error', 'canceled'].includes(msg.stage)) { project.running = false; if (msg.stage === 'error') project.error = msg.message; }
+        else project.running = true;
+        renderRun();
+        if (msg.stage === 'canceled') toast(msg.message);
+      } else if (!$('home').hidden) renderProjectsSoon();
+    }
+    if (msg.type === 'sentences' && project && msg.id === project.id) {
+      msg.items.forEach(it => { const s = project.sentences.find(x => x.id === it.id); if (s) s.analysis = it.analysis; });
+      renderList({ scroll: false }); renderRun();
+      if (msg.items.some(it => project.sentences[cur] && it.id === project.sentences[cur].id)) renderPanel();
+    }
+    if (msg.type === 'project') {
+      if (project && msg.id === project.id) reload();
+      else if (!$('home').hidden) renderProjectsSoon();
+    }
+  });
+
+  /* ── 설정 ── */
+  const layer = $('settingsLayer');
+  let lastFocus = null;
+  function openSettings() {
+    lastFocus = document.activeElement;
+    layer.inert = false; layer.classList.add('open'); fillSettings(); checkTools();
+    $('llmProvider').focus();
+  }
+  async function closeSettings() {
+    // 모델 칸은 칸을 벗어나야(change) 저장되므로, 쓰던 채로 닫으면 여기서 저장한다
+    const model = $('llmModel').value.trim();
+    if (cfg && model !== (cfg.settings.llm.model || '')) await saveSet({ llm: { provider: $('llmProvider').value, model } });
+    layer.classList.remove('open'); layer.inert = true; renderEngineLine();
+    if (lastFocus && typeof lastFocus.focus === 'function') lastFocus.focus();
+  }
+  ['settingsBtn', 'settingsBtn2'].forEach(id => $(id).addEventListener('click', openSettings));
+  layer.addEventListener('click', e => { if (e.target === layer || e.target.closest('[data-close]')) closeSettings(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && layer.classList.contains('open')) closeSettings(); });
+
+  function fillSettings() {
+    const s = cfg.settings;
+    $('llmProvider').innerHTML = Object.entries(cfg.providers).map(([id, p]) => `<option value="${esc(id)}"${id === s.llm.provider ? ' selected' : ''}>${esc(p.label)}</option>`).join('');
+    $('llmModel').value = s.llm.model || '';
+    $('level').innerHTML = Object.entries(cfg.levels).map(([k, v]) => `<option value="${esc(k)}"${k === s.level ? ' selected' : ''}>${esc(v.split(' (')[0])} — ${esc(v.split('). ')[0].split('(')[1] || '')}</option>`).join('');
+    $('batch').value = String(s.batchSize);
+    $('ffmpeg').value = s.ffmpeg || '';
+    $('asrModel').value = s.asr.localModel; $('asrPython').value = s.asr.python;
+    $('asrApiProvider').value = s.asr.apiProvider; $('asrApiModel').value = s.asr.apiModel;
+    document.querySelectorAll('[data-engine]').forEach(b => b.classList.toggle('active', b.dataset.engine === s.asr.engine));
+    $('asrLocal').hidden = s.asr.engine !== 'local'; $('asrApi').hidden = s.asr.engine !== 'api';
+    fillProvider();
+    fillAsrKey();
+  }
+  function fillAsrKey() {
+    const id = $('asrApiProvider').value;
+    $('asrKeyState').innerHTML = cfg.keys[id] ? '<span class="ok">✓ 저장됨</span>' : id === 'custom' ? '(필요하면)' : '<span class="bad">아직 없음</span>';
+    $('asrKey').value = '';
+  }
+  function fillProvider() {
+    const id = $('llmProvider').value, p = cfg.providers[id];
+    $('keyGroup').hidden = !p.needsKey && id !== 'custom';
+    $('keyState').innerHTML = cfg.keys[id] ? '<span class="ok">✓ 저장됨</span>' : p.needsKey ? '<span class="bad">아직 없음</span>' : '(필요하면)';
+    $('keyLink').hidden = !p.keyUrl;
+    $('baseGroup').hidden = !['ollama', 'custom'].includes(id);
+    $('llmBase').value = cfg.settings.bases[id] || p.base;
+    $('llmKey').value = '';
+    $('testResult').textContent = '';
+  }
+  async function saveSet(patch) { const r = await guard(() => window.api.setSettings(patch)); if (r) cfg = r; return r; }
+  $('llmProvider').addEventListener('change', async () => {
+    const id = $('llmProvider').value;
+    $('llmModel').value = cfg.settings.models[id] || '';
+    $('modelList').innerHTML = '';
+    await saveSet({ llm: { provider: id, model: $('llmModel').value } });
+    fillProvider();
+  });
+  $('llmModel').addEventListener('change', () => saveSet({ llm: { provider: $('llmProvider').value, model: $('llmModel').value.trim() } }));
+  $('llmBase').addEventListener('change', () => saveSet({ bases: { [$('llmProvider').value]: $('llmBase').value.trim() } }));
+  $('saveKey').addEventListener('click', async () => {
+    const key = $('llmKey').value.trim(); // 칸을 비우기 전에 읽어 둔다 (알림 문구를 고를 때 씀)
+    const r = await guard(() => window.api.setKey($('llmProvider').value, key));
+    if (r) { cfg = r; fillProvider(); fillAsrKey(); toast(key ? '키를 저장했어요.' : '키를 지웠어요.'); }
+  });
+  $('saveAsrKey').addEventListener('click', async () => {
+    const key = $('asrKey').value.trim();
+    const r = await guard(() => window.api.setKey($('asrApiProvider').value, key));
+    if (r) { cfg = r; fillAsrKey(); fillProvider(); checkTools(); toast(key ? '받아쓰기 키를 저장했어요.' : '받아쓰기 키를 지웠어요.'); }
+  });
+  $('keyLink').addEventListener('click', () => { const p = cfg.providers[$('llmProvider').value]; if (p.keyUrl) window.api.openExternal(p.keyUrl); });
+  $('loadModels').addEventListener('click', async () => {
+    $('loadModels').disabled = true;
+    const names = await guard(() => window.api.listModels($('llmProvider').value));
+    $('loadModels').disabled = false;
+    if (!names) return;
+    $('modelList').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+    toast(names.length + '개 모델을 불러왔어요. 모델 칸을 눌러 고르세요.');
+    $('llmModel').focus();
+  });
+  $('testLlm').addEventListener('click', async () => {
+    $('testResult').textContent = '시험 중…';
+    await saveSet({ llm: { provider: $('llmProvider').value, model: $('llmModel').value.trim() } });
+    try { const r = await window.api.testLlm(); $('testResult').innerHTML = '<span class="ok">✓ 연결됐어요</span> ' + esc(JSON.stringify(r).slice(0, 80)); }
+    catch (e) { $('testResult').innerHTML = '<span class="bad">✕</span> ' + esc(e.message); }
+  });
+  document.querySelectorAll('[data-engine]').forEach(b => b.addEventListener('click', async () => { await saveSet({ asr: { engine: b.dataset.engine } }); fillSettings(); checkTools(); }));
+  $('asrModel').addEventListener('change', () => saveSet({ asr: { localModel: $('asrModel').value } }));
+  $('asrPython').addEventListener('change', async () => { await saveSet({ asr: { python: $('asrPython').value.trim() || 'py -3' } }); checkTools(); });
+  $('asrApiProvider').addEventListener('change', async () => {
+    const v = $('asrApiProvider').value;
+    $('asrApiModel').value = v === 'groq' ? 'whisper-large-v3' : v === 'openai' ? 'whisper-1' : $('asrApiModel').value;
+    await saveSet({ asr: { apiProvider: v, apiModel: $('asrApiModel').value } });
+    fillAsrKey(); checkTools();
+  });
+  $('asrApiModel').addEventListener('change', () => saveSet({ asr: { apiModel: $('asrApiModel').value.trim() } }));
+  $('level').addEventListener('change', () => saveSet({ level: $('level').value }));
+  $('batch').addEventListener('change', () => saveSet({ batchSize: +$('batch').value }));
+  $('ffmpeg').addEventListener('change', async () => { await saveSet({ ffmpeg: $('ffmpeg').value.trim() }); checkTools(); });
+  async function checkTools() {
+    $('toolState').textContent = '도구 확인 중…';
+    const t = await guard(() => window.api.checkTools());
+    if (!t) return;
+    const s = cfg.settings;
+    const ff = t.ffmpeg ? '<span class="ok">✓ ffmpeg</span>' : '<span class="bad">✕ ffmpeg 없음 — 설치하거나 위치를 적어 주세요</span>';
+    let asr;
+    if (s.asr.engine === 'local') asr = t.whisper.ok ? `<span class="ok">✓ faster-whisper ${esc(t.whisper.version)}</span>` : `<span class="bad">✕ faster-whisper 없음</span> — 명령 창에서 <code>${esc(s.asr.python)} -m pip install faster-whisper</code>`;
+    else asr = cfg.keys[s.asr.apiProvider] || s.asr.apiProvider === 'custom' ? '<span class="ok">✓ 받아쓰기 API 키 있음</span>' : `<span class="bad">✕ ${esc(cfg.providers[s.asr.apiProvider].label)} 받아쓰기 키가 없어요 — 바로 위 칸에 넣어 주세요</span>`;
+    $('toolState').innerHTML = ff + ' · ' + asr;
+  }
+
+  /* ── 업데이트 ── */
+  let updateState = null;
+  function renderUpdate(state) {
+    updateState = state;
+    const badges = [$('updateBadge'), $('updateBadge2')];
+    const info = $('updateState');
+    const checkBtn = $('checkUpdateBtn');
+    const installBtn = $('installUpdateBtn');
+    if (!state) {
+      badges.forEach(b => { b.hidden = true; });
+      info.textContent = '버전 정보를 확인하지 못했어요.';
+      checkBtn.disabled = true;
+      installBtn.hidden = true;
+      return;
+    }
+    const ver = state.currentVersion ? `v${state.currentVersion}` : '';
+    if (!state.available) {
+      badges.forEach(b => { b.hidden = true; });
+      info.textContent = `${ver} · 개발 실행 중이라 자동 업데이트가 꺼져 있어요.`;
+      checkBtn.disabled = true;
+      installBtn.hidden = true;
+      return;
+    }
+    checkBtn.disabled = state.phase === 'checking' || state.phase === 'downloading';
+    installBtn.hidden = state.phase !== 'downloaded';
+    if (state.phase === 'downloading') {
+      const pct = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+      const label = state.version ? `v${state.version} 받는 중 ${pct}%` : `업데이트 받는 중 ${pct}%`;
+      badges.forEach(b => { b.hidden = false; b.classList.remove('ready'); b.textContent = label; });
+      info.textContent = `${ver} · ${label}`;
+    } else if (state.phase === 'downloaded') {
+      const label = state.version ? `v${state.version} 설치 준비` : '새 버전 설치 준비';
+      badges.forEach(b => { b.hidden = false; b.classList.add('ready'); b.textContent = label; });
+      info.innerHTML = `${esc(ver)} · <span class="ok">✓ ${esc(state.version ? 'v' + state.version : '새 버전')} 준비 완료</span> (종료 시 자동 설치)`;
+    } else if (state.phase === 'checking') {
+      badges.forEach(b => { b.hidden = true; });
+      info.textContent = `${ver} · 새 버전을 확인하는 중…`;
+    } else if (state.phase === 'latest') {
+      badges.forEach(b => { b.hidden = true; });
+      info.innerHTML = `${esc(ver)} · <span class="ok">최신 버전이에요</span>`;
+    } else if (state.phase === 'error') {
+      badges.forEach(b => { b.hidden = true; });
+      info.innerHTML = `${esc(ver)} · <span class="bad">확인 실패 (${esc(state.errorCode || '오류')})</span>`;
+    } else {
+      badges.forEach(b => { b.hidden = true; });
+      info.textContent = `${ver} · 자동 업데이트 켜짐`;
+    }
+  }
+  async function handleUpdateBadgeClick() {
+    if (updateState && updateState.phase === 'downloaded') {
+      if (confirm('새 버전을 설치하려고 앱을 다시 시작할까요? 진행 중인 작업은 멈춥니다.')) {
+        await window.api.installUpdate();
+      }
+      return;
+    }
+    openSettings();
+  }
+  ['updateBadge', 'updateBadge2'].forEach(id => $(id).addEventListener('click', handleUpdateBadgeClick));
+  $('checkUpdateBtn').addEventListener('click', async () => {
+    const next = await guard(() => window.api.checkUpdate());
+    if (next) {
+      renderUpdate(next);
+      if (next.phase === 'latest') toast('이미 최신 버전이에요.');
+      else if (next.phase === 'error') toast('업데이트 확인에 실패했어요.');
+    }
+  });
+  $('installUpdateBtn').addEventListener('click', async () => {
+    if (confirm('새 버전을 설치하려고 앱을 다시 시작할까요?')) await window.api.installUpdate();
+  });
+
+  /* ── 시작 ── */
+  (async () => {
+    applyTheme();
+    if (window.api.onUpdateState) window.api.onUpdateState(renderUpdate);
+    if (window.api.getUpdateState) window.api.getUpdateState().then(renderUpdate).catch(() => renderUpdate(null));
+    cfg = await guard(() => window.api.getSettings());
+    await showHome();
+    if (cfg && !cfg.settings.llm.model) setTimeout(() => toast('먼저 ⚙ 설정에서 해석에 쓸 AI 키와 모델을 정해 주세요.'), 600);
+  })();
+})();
