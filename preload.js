@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('api', {
   exportStudy: (id, kind, onlyStars) => call('export', id, kind, onlyStars),
   openExternal: url => call('open:external', url),
   askTutor: input => call('tutor:ask', input),
+  getDailyTutor: offset => call('tutor:daily', offset),
   listTutor: () => call('tutor:list'),
   starTutor: (id, on) => call('tutor:star', id, on),
   deleteTutor: id => call('tutor:delete', id),

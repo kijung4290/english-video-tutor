@@ -40,14 +40,16 @@ class TutorStore {
     return [...this._load()];
   }
 
-  add({ text, intent = '', situation = 'daily', result }) {
+  add({ text, intent = '', situation = 'daily', dailyKey = '', result }) {
     const list = this._load();
+    const cleanDay = /^\d{4}-\d{2}-\d{2}$/.test(String(dailyKey || '')) ? String(dailyKey) : '';
     const item = {
       id: Date.now().toString(36) + '-' + crypto.randomBytes(3).toString('hex'),
       createdAt: new Date().toISOString(),
       text: String(text || '').trim(),
       intent: String(intent || '').trim(),
       situation: String(situation || 'daily'),
+      dailyKey: cleanDay,
       star: false,
       result,
     };

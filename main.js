@@ -9,6 +9,7 @@ const { Pipeline } = require('./src/core/pipeline');
 const { PROVIDERS, providerInfo, listModels, chatJSON } = require('./src/core/providers');
 const { LEVELS, SITUATIONS, writingTutorPrompt, normalizeTutorResult } = require('./src/core/prompts');
 const { TutorStore } = require('./src/core/tutorStore');
+const { getDateKey, getDailyChallenge, calcStreak } = require('./src/core/dailyPrompts');
 const { findFfmpeg } = require('./src/core/media');
 const { checkLocal, validPython } = require('./src/core/transcribe');
 const { parseYoutubeUrl, findYtDlp } = require('./src/core/youtube');
@@ -219,16 +220,21 @@ function registerIpc() {
   });
   handle('open:external', url => { if (/^https:\/\//.test(url)) shell.openExternal(url); return true; });
   handle('tutor:list', () => tutorStore.list());
+  handle('tutor:daily', offset => {
+    const dateKey = getDateKey();
+    return { dateKey, challenge: getDailyChallenge(dateKey, offset), ...calcStreak(tutorStore.list(), dateKey) };
+  });
   handle('tutor:ask', async input => {
     input = input || {};
     const text = String(input.text || '').trim();
     const intent = String(input.intent || '').trim().slice(0, 500);
     const situation = SITUATIONS[input.situation] ? input.situation : 'daily';
+    const dailyKey = /^\d{4}-\d{2}-\d{2}$/.test(String(input.dailyKey || '')) ? String(input.dailyKey) : '';
     if (!text) throw new Error('하고 싶은 말을 영어로 먼저 적어 주세요.');
     if (text.length > 2000) throw new Error('문장이 너무 길어요. 2,000자 이내로 나눠서 물어봐 주세요.');
     const raw = await chatJSON(llmConfig(), writingTutorPrompt({ text, intent, situation, level: settings.level }));
     const result = normalizeTutorResult(raw);
-    return tutorStore.add({ text, intent, situation, result });
+    return tutorStore.add({ text, intent, situation, dailyKey, result });
   });
   handle('tutor:star', (id, on) => tutorStore.setStar(String(id || ''), Boolean(on)));
   handle('tutor:delete', id => tutorStore.remove(String(id || '')));

@@ -110,6 +110,23 @@
 
   <div class="tutor-grid">
     <section class="tutor-left">
+      <div class="clay-surface daily-card" id="dailyCard">
+        <div class="daily-head">
+          <span class="row-btns" style="gap:6px">
+            <span class="badge badge-yellow">📅 오늘의 과제</span>
+            <span class="badge badge-blue" id="dailySit"></span>
+            <span class="badge badge-green" id="dailyStreak" hidden></span>
+            <span class="badge badge-green" id="dailyDone" hidden>오늘 완료 ✓</span>
+          </span>
+          <button class="btn btn-secondary btn-sm" id="dailyNextBtn" type="button">다른 문장</button>
+        </div>
+        <p class="daily-ko" id="dailyKo">오늘의 과제를 불러오는 중…</p>
+        <div class="daily-foot">
+          <details class="daily-hint" id="dailyHintBox"><summary>💡 힌트 보기</summary><span id="dailyHint"></span></details>
+          <button class="btn btn-weak btn-sm" id="dailyUseBtn" type="button">이 과제로 쓰기</button>
+        </div>
+      </div>
+
       <div class="clay-surface tutor-compose">
         <div class="tutor-sits" role="group" aria-label="상황">
           <button class="chip" type="button" data-sit="daily" aria-pressed="true">일상 대화</button>

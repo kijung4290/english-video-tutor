@@ -171,7 +171,17 @@ body.pj.night-mode { color-scheme: dark; }
 /* 쓰기 · 말하기 튜터 */
 .pj .tutor { height: 100%; display: grid; grid-template-rows: auto 1fr; }
 .pj .tutor-grid { display: grid; grid-template-columns: minmax(390px, 0.95fr) minmax(420px, 1.15fr); gap: 16px; padding: 0 18px 16px; min-height: 0; }
-.pj .tutor-left { display: grid; grid-template-rows: auto minmax(160px, 1fr); gap: 12px; min-height: 0; }
+.pj .tutor-left { display: grid; grid-template-rows: auto auto minmax(140px, 1fr); gap: 10px; min-height: 0; }
+.pj .daily-card { padding: 12px 16px; display: grid; gap: 6px; border-radius: 20px; }
+.pj .daily-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.pj .daily-head .badge { font-size: .72rem; padding: 2px 8px; }
+.pj .daily-ko { font-size: .98rem; font-weight: 800; line-height: 1.45; margin: 0; }
+.pj .daily-foot { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.pj .daily-hint { font-size: .8rem; color: var(--ink-secondary); }
+.pj .daily-hint summary { cursor: pointer; font-weight: 700; list-style: none; }
+.pj .daily-hint summary::-webkit-details-marker { display: none; }
+.pj .daily-hint span { display: inline-block; margin-top: 3px; color: var(--clay-blue-text); font-weight: 600; }
+.pj .daily-foot .btn-sm { padding: 6px 11px; flex-shrink: 0; }
 .pj .tutor-compose { padding: 16px 18px; display: grid; gap: 10px; border-radius: 22px; }
 .pj .tutor-compose .input-group { margin-bottom: 0; }
 .pj .tutor-compose .input-group label { margin-bottom: 5px; font-size: .84rem; }
@@ -209,8 +219,9 @@ body.pj.night-mode { color-scheme: dark; }
   .pj .overview { max-height: 17vh; padding: 8px 14px; }
   .pj .right { padding: 18px 20px; }
   .pj .tutor-grid { padding: 0 16px 12px; gap: 14px; }
-  .pj .tutor-compose { padding: 12px 16px; gap: 8px; }
-  .pj .tutor-textarea { min-height: 84px; }
+  .pj .tutor-compose { padding: 11px 14px; gap: 7px; }
+  .pj .tutor-textarea { min-height: 76px; }
+  .pj .daily-card { padding: 10px 14px; gap: 5px; }
 }
 
 @media (max-width: 1100px) {

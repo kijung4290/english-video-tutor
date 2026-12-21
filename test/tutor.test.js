@@ -51,3 +51,32 @@ test('TutorStore: 추가·조회·별표·삭제·영속 저장이 동작한다'
   assert.equal(reloaded.list().length, 1);
   fs.rmSync(root, { recursive: true, force: true });
 });
+
+test('오늘의 과제: 날짜별 결정론적 선택 및 연속 출석(streak) 계산', () => {
+  const { DAILY_CHALLENGES, getDailyChallenge, calcStreak } = require('../src/core/dailyPrompts');
+  assert.ok(DAILY_CHALLENGES.length >= 60);
+  const a1 = getDailyChallenge('2026-12-21', 0);
+  const a2 = getDailyChallenge('2026-12-21', 0);
+  const next = getDailyChallenge('2026-12-21', 1);
+  assert.deepStrictEqual(a1, a2);
+  assert.notEqual(a1.ko, next.ko);
+
+  // 어제까지 2일 연속 (오늘 아직 안 함 → streak 유지)
+  assert.deepStrictEqual(calcStreak([{ dailyKey: '2026-12-20' }, { dailyKey: '2026-12-19' }], '2026-12-21'), {
+    doneToday: false,
+    streak: 2,
+    totalDays: 2,
+  });
+  // 오늘까지 완료 → streak 3일, 중복 제출해도 1일로 집계
+  assert.deepStrictEqual(calcStreak([
+    { dailyKey: '2026-12-21' },
+    { dailyKey: '2026-12-21' },
+    { dailyKey: '2026-12-20' },
+    { dailyKey: '2026-12-19' },
+    { dailyKey: '2026-12-15' },
+  ], '2026-12-21'), {
+    doneToday: true,
+    streak: 3,
+    totalDays: 4,
+  });
+});

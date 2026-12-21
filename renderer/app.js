@@ -550,6 +550,9 @@
   let tutorCur = null;
   let tutorFilter = 'all';
   let tutorBusy = false;
+  let dailyOffset = 0;
+  let dailyState = null;
+  let activeDailyKey = '';
 
   function stopSpeech() {
     try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (_) { /* 무시 */ }
@@ -575,10 +578,25 @@
       toast('복사에 실패했어요.');
     }
   }
+  async function loadDaily(offset = dailyOffset) {
+    dailyOffset = offset;
+    const d = await guard(() => window.api.getDailyTutor(offset));
+    if (!d) return;
+    dailyState = d;
+    const c = d.challenge;
+    $('dailySit').textContent = SIT_LABELS[c.situation] || c.situation;
+    $('dailyKo').textContent = c.ko;
+    $('dailyHint').textContent = c.hint || '';
+    $('dailyHintBox').open = false;
+    $('dailyDone').hidden = !d.doneToday;
+    $('dailyStreak').hidden = !(d.streak > 0);
+    if (d.streak > 0) $('dailyStreak').textContent = `🔥 ${d.streak}일 연속`;
+  }
   async function showTutor() {
     video.pause();
     $('home').hidden = true; $('study').hidden = true; $('tutor').hidden = false;
-    tutorItems = await guard(() => window.api.listTutor()) || [];
+    const [items] = await Promise.all([guard(() => window.api.listTutor()), loadDaily(dailyOffset)]);
+    tutorItems = items || [];
     if (!tutorCur && tutorItems.length) tutorCur = tutorItems[0];
     renderTutorList();
     renderTutorPanel();
@@ -592,7 +610,7 @@
       const active = tutorCur && tutorCur.id === it.id ? ' cur' : '';
       return `<li class="sen tutor-hist-item${active}" data-tutor-open="${esc(it.id)}" tabindex="0">
         <span>
-          <span class="tutor-hist-top"><span class="badge badge-blue">${esc(SIT_LABELS[it.situation] || it.situation)}</span></span>
+          <span class="tutor-hist-top"><span class="badge badge-blue">${esc(SIT_LABELS[it.situation] || it.situation)}</span>${it.dailyKey ? `<span class="badge badge-yellow">오늘의 과제</span>` : ''}</span>
           <span class="en">${esc(it.text)}</span>
           <span class="ko">${esc(r.corrected || '')}</span>
         </span>
@@ -660,11 +678,18 @@
     $('tutorAskBtn').textContent = '피드백 받는 중…';
     renderTutorPanel();
     try {
-      const saved = await guard(() => window.api.askTutor({ text, intent, situation: tutorSit }));
+      const dailyKey = activeDailyKey || (dailyState && $('tutorIntent').value.trim() === dailyState.challenge.ko ? dailyState.dateKey : '');
+      const saved = await guard(() => window.api.askTutor({ text, intent, situation: tutorSit, dailyKey }));
       if (saved) {
         tutorItems.unshift(saved);
         tutorCur = saved;
-        toast('피드백이 도착했어요.');
+        if (saved.dailyKey) {
+          activeDailyKey = '';
+          loadDaily(dailyOffset);
+          toast('오늘의 과제 완료! 피드백을 확인해 보세요.');
+        } else {
+          toast('피드백이 도착했어요.');
+        }
       }
     } finally {
       tutorBusy = false;
@@ -676,6 +701,20 @@
   }
   $('openTutorBtn').addEventListener('click', showTutor);
   $('tutorBackBtn').addEventListener('click', showHome);
+  $('dailyNextBtn').addEventListener('click', () => loadDaily(dailyOffset + 1));
+  $('dailyUseBtn').addEventListener('click', () => {
+    if (!dailyState || !dailyState.challenge) return;
+    const c = dailyState.challenge;
+    tutorSit = c.situation;
+    document.querySelectorAll('[data-sit]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.sit === c.situation)));
+    $('tutorIntent').value = c.ko;
+    activeDailyKey = dailyState.dateKey;
+    $('tutorInput').focus();
+    toast('오늘의 과제를 불러왔어요. 영어로 적어 보세요!');
+  });
+  $('tutorIntent').addEventListener('input', () => {
+    if (dailyState && $('tutorIntent').value.trim() !== dailyState.challenge.ko) activeDailyKey = '';
+  });
   $('tutorAskBtn').addEventListener('click', askTutorNow);
   $('tutorInput').addEventListener('input', () => {
     $('tutorCount').textContent = `${$('tutorInput').value.length.toLocaleString()} / 2,000자 · Ctrl+Enter 전송`;
